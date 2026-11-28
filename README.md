@@ -83,7 +83,32 @@ dan skrip `scripts/smoke_test.py`). Setelah lulus, lanjut ke VPS:
 - Semua order (berhasil maupun ditolak) dicatat di `backend/data/orders.jsonl`.
 - Di MT5, tombol **Algo Trading** di toolbar harus aktif, kalau tidak order akan ditolak dengan pesan yang jelas.
 - Order dari dashboard memakai magic number `MAGIC_NUMBER` sehingga mudah dibedakan di MT5.
-- Server hanya mendengarkan di `127.0.0.1` secara default. Jika dibuka dari perangkat lain, isi `DASHBOARD_TOKEN`.
+- Server hanya mendengarkan di `127.0.0.1` secara default. Jika dibuka dari perangkat lain, aktifkan **Login dashboard** (di bawah) dan isi `DASHBOARD_TOKEN`.
+
+### Login dashboard
+
+Dashboard bisa dikunci dengan username dan password (satu pengguna). Setelah aktif, setiap halaman
+dan API yang dibuka tanpa login diarahkan ke `/login`, lalu kembali ke dashboard setelah login berhasil.
+
+1. Buat hash password (password asli tidak pernah disimpan):
+   ```bash
+   cd backend
+   python -m app.auth          # Docker: docker compose run --rm app python -m app.auth
+   ```
+2. Isi di `.env`:
+   ```
+   DASHBOARD_USERNAME=lukman
+   DASHBOARD_PASSWORD_HASH=pbkdf2_sha256:600000:...   # hasil langkah 1
+   SESSION_SECRET=...   # python -c "import secrets; print(secrets.token_urlsafe(32))"
+   ```
+3. Restart aplikasi, buka http://127.0.0.1:8000, login. Tombol **Keluar** ada di kanan atas.
+
+- Sesi berlaku `SESSION_MAX_AGE_HOURS` jam (default 12) dalam cookie HttpOnly bertanda tangan HMAC.
+- Mengganti password otomatis mengeluarkan semua sesi lama.
+- 5 kali salah password dari satu IP = dikunci 15 menit.
+- Jika dibuka lewat HTTPS, isi `SESSION_COOKIE_SECURE=true`.
+- `DASHBOARD_TOKEN` tetap bisa dipakai sebagai lapisan kedua untuk aksi trading.
+- Smoke test dengan login aktif: `python scripts/smoke_test.py --user lukman --password RAHASIA`.
 
 ### Nama simbol broker
 

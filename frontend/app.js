@@ -15,6 +15,11 @@ async function api(path, opts = {}) {
   if (state.token) headers["X-Dashboard-Token"] = state.token;
   const res = await fetch(path, { ...opts, headers });
   const body = await res.json().catch(() => ({}));
+  if (res.status === 401 && body.login_required) {
+    // Sesi habis / belum login: kembali ke halaman login lalu balik ke dashboard
+    window.location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search);
+    throw new Error("Silakan login dulu");
+  }
   if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
   return body;
 }
@@ -330,6 +335,11 @@ async function boot() {
   initChart();
   state.config = await api("/api/config").catch(() => ({ symbols: Object.keys(DIGITS), default_lot: 0.01, max_lot: 1 }));
   state.symbols = state.config.symbols;
+  api("/api/auth/me").then((me) => {
+    if (!me.auth_enabled) return;
+    $("userName").textContent = me.username || "";
+    $("logoutForm").classList.remove("hidden");
+  }).catch(() => {});
   $("lot").value = state.config.default_lot; $("lot").max = state.config.max_lot;
   const saved = localStorage.getItem("selectedSymbol");
   await Promise.all([loadHealth(), loadTicks()]);

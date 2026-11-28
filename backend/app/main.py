@@ -4,12 +4,15 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
+import html
+import secrets
 from pathlib import Path
 from typing import Literal
+from urllib.parse import parse_qs, quote
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -17,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 from .ai_advisor import AIAdvisor
 from .analysis import analyze
+from .auth import COOKIE_NAME, LoginLimiter, SessionSigner, safe_next, verify_password
 from .autotrade import AutoTrader
 from .backtest import run_backtest
 from .config import SYMBOLS, TIMEFRAMES, Settings, get_settings
@@ -41,6 +45,8 @@ def create_news_filter(settings: Settings) -> NewsFilter:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not get_settings().auth_enabled:
+        log.warning("Login dashboard NONAKTIF: isi DASHBOARD_USERNAME dan DASHBOARD_PASSWORD_HASH di .env")
     if getattr(app.state, "source", None) is None:
         settings = get_settings()
         source = create_source(settings)
@@ -71,6 +77,109 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+# ---------------------------------------------------------------------------
+# Login dashboard: semua halaman & API wajib login (jika DASHBOARD_USERNAME/PASSWORD_HASH diisi)
+# ---------------------------------------------------------------------------
+FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+PUBLIC_PATHS = {"/login", "/healthz", "/static/login.css", "/favicon.ico"}
+_RANDOM_SECRET = secrets.token_urlsafe(32)
+_signers: dict[tuple, SessionSigner] = {}
+login_limiter = LoginLimiter()
+
+
+def _settings_of(request: Request) -> Settings:
+    return getattr(request.app.state, "settings", None) or get_settings()
+
+
+def _signer(settings: Settings) -> SessionSigner:
+    key = (settings.session_secret or _RANDOM_SECRET, settings.dashboard_password_hash,
+           int(settings.session_max_age_hours * 3600))
+    if key not in _signers:
+        _signers.clear()
+        _signers[key] = SessionSigner(*key)
+    return _signers[key]
+
+
+def current_user(request: Request) -> str | None:
+    settings = _settings_of(request)
+    if not settings.auth_enabled:
+        return None
+    user = _signer(settings).verify(request.cookies.get(COOKIE_NAME))
+    return user if user == settings.dashboard_username else None
+
+
+@app.middleware("http")
+async def login_required(request: Request, call_next):
+    settings = _settings_of(request)
+    path = request.url.path
+    if not settings.auth_enabled or path in PUBLIC_PATHS or current_user(request):
+        return await call_next(request)
+    if path.startswith("/api/"):
+        return JSONResponse({"detail": "Silakan login dulu", "login_required": True}, status_code=401)
+    target = path + (f"?{request.url.query}" if request.url.query else "")
+    return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=303)
+
+
+def _login_page(error: str = "", next_url: str = "/", username: str = "", status: int = 200) -> HTMLResponse:
+    page = (FRONTEND_DIR / "login.html").read_text(encoding="utf-8")
+    page = (page.replace("__ERROR__", f'<p class="error" role="alert">{html.escape(error)}</p>' if error else "")
+                .replace("__NEXT__", html.escape(next_url, quote=True))
+                .replace("__USERNAME__", html.escape(username, quote=True)))
+    return HTMLResponse(page, status_code=status, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/healthz", include_in_schema=False)
+def healthz():
+    """Cek hidup untuk Docker HEALTHCHECK (tanpa login, tanpa data akun)."""
+    return {"ok": True}
+
+
+@app.get("/login", include_in_schema=False)
+def login_form(request: Request, next: str = "/"):
+    if not _settings_of(request).auth_enabled or current_user(request):
+        return RedirectResponse(safe_next(next), status_code=303)
+    return _login_page(next_url=safe_next(next))
+
+
+@app.post("/login", include_in_schema=False)
+async def login_submit(request: Request):
+    settings = _settings_of(request)
+    form = {k: v[0] for k, v in parse_qs((await request.body()).decode("utf-8", "replace")).items()}
+    username, password = form.get("username", ""), form.get("password", "")
+    next_url = safe_next(form.get("next"))
+    if not settings.auth_enabled:
+        return RedirectResponse(next_url, status_code=303)
+    ip = request.client.host if request.client else "?"
+    wait = login_limiter.retry_after(ip)
+    if wait:
+        return _login_page(f"Terlalu banyak percobaan gagal. Coba lagi dalam {wait // 60 + 1} menit.",
+                           next_url, username, status=429)
+    user_ok = secrets.compare_digest(username.encode(), settings.dashboard_username.encode())
+    pass_ok = verify_password(password, settings.dashboard_password_hash)  # selalu dihitung: waktu respons sama
+    if not (user_ok and pass_ok):
+        login_limiter.failed(ip)
+        log.warning("Login gagal dari %s", ip)
+        return _login_page("Username atau password salah.", next_url, username, status=401)
+    login_limiter.reset(ip)
+    signer = _signer(settings)
+    resp = RedirectResponse(next_url, status_code=303)
+    resp.set_cookie(COOKIE_NAME, signer.create(username), max_age=signer.max_age, httponly=True,
+                    samesite="lax", secure=settings.session_cookie_secure, path="/")
+    return resp
+
+
+@app.post("/logout", include_in_schema=False)
+def logout(request: Request):
+    resp = RedirectResponse("/login", status_code=303)
+    resp.delete_cookie(COOKIE_NAME, path="/")
+    return resp
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    return {"auth_enabled": _settings_of(request).auth_enabled, "username": current_user(request)}
 
 
 def get_source(request: Request) -> DataSource:
@@ -272,7 +381,7 @@ class ExecuteRequest(BaseModel):
 @app.get("/api/config")
 def ui_config(settings: Settings = Depends(get_app_settings), source: DataSource = Depends(get_source)):
     return {"default_lot": settings.default_lot, "max_lot": settings.max_lot, "data_source": source.name,
-            "token_required": bool(settings.dashboard_token), "symbols": list(SYMBOLS)}
+            "token_required": bool(settings.dashboard_token), "auth_enabled": settings.auth_enabled, "symbols": list(SYMBOLS)}
 
 
 @app.post("/api/execute/{symbol}", dependencies=[Depends(require_token)])
@@ -383,7 +492,6 @@ def ai_brief(symbol: str, body: AIRequest | None = None, source: DataSource = De
 
 
 # Dashboard web (file statis di folder frontend/)
-FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
 
