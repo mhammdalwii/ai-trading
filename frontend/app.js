@@ -250,7 +250,7 @@ function renderAuto(a) {
   $("autoLabel").textContent = `Auto-Trigger ${a.enabled ? "ON" : "OFF"}`;
   const r = a.rules;
   $("autoStatus").innerHTML = `${a.enabled ? '<span class="pos">Aktif</span>' : '<span class="muted">Mati</span>'}
-    · skor &gt; ${r.min_confidence}% · ${r.lot} lot · trade hari ini ${a.trades_today}/${r.max_trades_per_day}
+    · skor &gt; ${r.min_confidence}% · ${r.lot} lot · trade hari ini ${a.trades_today}
     ${a.disabled_reason ? `<div class="neg">Dimatikan otomatis: ${esc(a.disabled_reason)}</div>` : ""}
     ${a.last_run ? `<div class="muted">Cek terakhir ${new Date(a.last_run).toLocaleTimeString("id-ID")}</div>` : ""}`;
   $("autoDecisions").innerHTML = Object.entries(a.decisions || {}).map(([sym, d]) =>
@@ -279,7 +279,7 @@ $("autoToggle").addEventListener("change", (e) => {
     `Lot per order: ${r.lot}`,
     `Maksimal ${r.max_open_positions} posisi terbuka, 1 posisi per pair`,
     `Jeda ${r.cooldown_minutes} menit per pair setelah auto-trade`,
-    `Maksimal ${r.max_trades_per_day} auto-trade per hari`,
+    "Jumlah auto-trade per hari tidak dibatasi",
     `Mati otomatis jika equity turun ${r.max_daily_loss_percent}% dalam sehari`,
     `Pair: ${(r.symbols || []).join(", ")}`,
   ].map((x) => `<li>${esc(x)}</li>`).join("");

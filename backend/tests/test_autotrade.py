@@ -34,7 +34,7 @@ def analysis(symbol, signal="BUY", confidence=85.0, blocked=False, source=None):
 @pytest.fixture
 def env(tmp_path):
     settings = Settings(data_source="mock", order_log_path=str(tmp_path / "o.jsonl"), auto_symbols="EURUSD,XAUUSD,GBPUSD",
-                        auto_max_open_positions=2, auto_max_trades_per_day=3)
+                        auto_max_open_positions=2)
     clock = Clock()
     source = MockSource(settings, now=NOW)
     source.connect()
@@ -96,20 +96,25 @@ def test_max_open_positions(env):
     assert "Maksimal 2" in auto.last_decisions["GBPUSD"]
 
 
-def test_max_trades_per_day_and_reset(env):
+def test_no_daily_trade_limit_and_counter_reset(env):
     auto, source, plan, clock = env
     plan.update({"EURUSD": {}, "XAUUSD": {}, "GBPUSD": {}})
     auto.settings.auto_max_open_positions = 10
-    auto.settings.auto_max_trades_per_day = 2
+    auto.settings.auto_cooldown_minutes = 60
     auto.set_enabled(True)
-    assert len(auto.run_once()) == 2
-    for p in source.positions():
-        source.close_position(p["ticket"])
-    clock.now += timedelta(hours=2)
-    assert auto.run_once() == []
-    assert "per hari" in auto.last_decisions["GBPUSD"]
+    total = 0
+    for _ in range(4):  # 4 putaran x 3 pair = 12 trade dalam sehari, tanpa batas harian
+        executed = auto.run_once()
+        assert len(executed) == 3
+        total += len(executed)
+        for p in source.positions():
+            source.close_position(p["ticket"])
+        clock.now += timedelta(hours=2)
+    assert total == 12 and auto.status()["trades_today"] == 12
+    assert "max_trades_per_day" not in auto.status()["rules"]
     clock.now = NOW + timedelta(days=1)
-    assert len(auto.run_once()) >= 1
+    auto.run_once()
+    assert auto.status()["trades_today"] == 3
 
 
 def test_daily_loss_kill_switch(env, monkeypatch):

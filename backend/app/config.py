@@ -54,7 +54,6 @@ class Settings(BaseSettings):
     auto_interval_seconds: int = 60
     auto_max_open_positions: int = 3
     auto_cooldown_minutes: int = 60  # jeda per pair setelah auto-trade
-    auto_max_trades_per_day: int = 5
     auto_max_daily_loss_percent: float = 3.0  # kill switch: auto mati jika equity turun segini dari awal hari
     auto_max_spread_ratio: float = 0.25  # lewati jika spread > 25% jarak SL
     auto_symbols: str = ",".join(SYMBOLS)

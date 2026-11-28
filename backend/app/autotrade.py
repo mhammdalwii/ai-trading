@@ -5,7 +5,7 @@ Pengaman (semua harus lolos sebelum order dikirim):
 - Akun REAL ditolak kecuali ALLOW_AUTO_ON_REAL_ACCOUNT=true.
 - Sinyal BUY/SELL, skor > AUTO_MIN_CONFIDENCE, dan tidak ada berita high impact (WAIT & SEE).
 - Maksimal AUTO_MAX_OPEN_POSITIONS posisi terbuka, dan hanya 1 posisi per pair.
-- Cooldown per pair setelah auto-trade, dan batas jumlah auto-trade per hari.
+- Cooldown per pair setelah auto-trade. Jumlah auto-trade per hari tidak dibatasi.
 - Spread tidak boleh lebih dari AUTO_MAX_SPREAD_RATIO x jarak SL.
 - Kill switch: jika equity turun AUTO_MAX_DAILY_LOSS_PERCENT dari awal hari, saklar dimatikan otomatis.
 """
@@ -94,7 +94,6 @@ class AutoTrader:
             "rules": {
                 "min_confidence": s.auto_min_confidence, "lot": s.auto_lot, "interval_seconds": s.auto_interval_seconds,
                 "max_open_positions": s.auto_max_open_positions, "cooldown_minutes": s.auto_cooldown_minutes,
-                "max_trades_per_day": s.auto_max_trades_per_day,
                 "max_daily_loss_percent": s.auto_max_daily_loss_percent,
                 "max_spread_ratio": s.auto_max_spread_ratio, "symbols": self.symbols,
             },
@@ -138,8 +137,6 @@ class AutoTrader:
 
     def _consider(self, symbol: str, now: datetime) -> tuple[str, dict | None]:
         s = self.settings
-        if self._trades_today >= s.auto_max_trades_per_day:
-            return f"Batas {s.auto_max_trades_per_day} auto-trade per hari tercapai", None
         last = self._last_trade_at.get(symbol)
         if last and now - last < timedelta(minutes=s.auto_cooldown_minutes):
             left = s.auto_cooldown_minutes - int((now - last).total_seconds() // 60)
