@@ -11,7 +11,8 @@ from app.data_sources import MockSource
 from app.main import app
 
 # Kata sandi uji dibuat acak saat tes berjalan (tidak ada kredensial tertulis di kode)
-USER, PASSWORD = "lukman", secrets.token_urlsafe(12)
+USER = "pengguna-uji"
+PASSWORD = secrets.token_urlsafe(12)
 OTHER = secrets.token_urlsafe(12)
 FAST_HASH = hash_password(PASSWORD, iterations=1_000)  # iterasi kecil agar tes cepat
 
