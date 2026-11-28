@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
-from app.auth import COOKIE_NAME, SessionSigner, hash_password, safe_next, verify_password
+from app.auth import COOKIE_NAME, SessionSigner, check, hash_password, hash_problem, safe_next, verify_password
 from app.config import Settings
 from app.data_sources import MockSource
 from app.main import app
@@ -187,3 +187,55 @@ def test_auth_disabled_when_not_configured():
         assert c.get("/login").headers["location"] == "/"
         assert c.get("/api/config").json()["auth_enabled"] is False
     app.state.source = app.state.settings = app.state.news = None
+
+
+# ------------------------------------------------- kesalahan isi .env yang umum
+def test_hash_tolerates_common_copy_mistakes():
+    # nama variabel tersalin dua kali, tanda kutip, spasi
+    for stored in (f"DASHBOARD_PASSWORD_HASH={FAST_HASH}", f"'{FAST_HASH}'", f' "{FAST_HASH}" '):
+        assert verify_password(PASSWORD, stored)
+        assert hash_problem(stored) is None
+
+
+@pytest.mark.parametrize("stored", ["", "rusak", FAST_HASH[:-10].rsplit(":", 1)[0], "bcrypt:1:2:3",
+                                    FAST_HASH.replace(":", "$")])
+def test_hash_problem_explains_invalid_hash(stored):
+    assert hash_problem(stored)
+    assert not verify_password(PASSWORD, stored)
+
+
+def test_login_ignores_surrounding_spaces_in_username(client):
+    r = client.post("/login", data={"username": f" {USER} ", "password": PASSWORD, "next": "/"})
+    assert r.status_code == 303
+    assert client.get("/").status_code == 200
+
+
+def test_failed_login_logs_reason_without_secrets(client, caplog):
+    with caplog.at_level("WARNING"):
+        client.post("/login", data={"username": "orang-lain", "password": OTHER})
+        login(client, password=OTHER)
+    text = caplog.text
+    assert "username tidak cocok" in text and "password tidak cocok" in text
+    assert OTHER not in text and FAST_HASH not in text
+
+
+def test_check_command(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    for key in ("DASHBOARD_USERNAME", "DASHBOARD_PASSWORD_HASH", "SESSION_SECRET"):
+        monkeypatch.delenv(key, raising=False)
+    (tmp_path / ".env").write_text(f"DASHBOARD_USERNAME={USER}\nDASHBOARD_PASSWORD_HASH={FAST_HASH}\n")
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": PASSWORD)
+    assert check() == 0
+    assert "COCOK" in capsys.readouterr().out
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": OTHER)
+    assert check() == 1
+    (tmp_path / ".env").write_text(f"DASHBOARD_USERNAME={USER}\nDASHBOARD_PASSWORD_HASH=pbkdf2_sha256:1000\n")
+    assert check() == 1
+    assert "TIDAK VALID" in capsys.readouterr().out
+    # salinan .env lama di folder atas (backend/.env vs .env di root) diberi peringatan
+    (tmp_path / "app").mkdir()
+    (tmp_path / ".env").write_text(f"DASHBOARD_PASSWORD_HASH={FAST_HASH}\n")
+    monkeypatch.chdir(tmp_path / "app")
+    (tmp_path / "app" / ".env").write_text(f"DASHBOARD_USERNAME={USER}\nDASHBOARD_PASSWORD_HASH=lama\n")
+    assert check() == 1
+    assert "BERBEDA" in capsys.readouterr().out

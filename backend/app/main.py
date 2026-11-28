@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 from .ai_advisor import AIAdvisor
 from .analysis import analyze
-from .auth import COOKIE_NAME, LoginLimiter, SessionSigner, safe_next, verify_password
+from .auth import COOKIE_NAME, LoginLimiter, SessionSigner, hash_problem, safe_next, verify_password
 from .autotrade import AutoTrader
 from .backtest import run_backtest
 from .config import SYMBOLS, TIMEFRAMES, Settings, get_settings
@@ -52,6 +52,9 @@ def create_news_filter(settings: Settings) -> NewsFilter:
 async def lifespan(app: FastAPI):
     if not get_settings().auth_enabled:
         log.warning("Login dashboard NONAKTIF: isi DASHBOARD_USERNAME dan DASHBOARD_PASSWORD_HASH di .env")
+    elif problem := hash_problem(get_settings().dashboard_password_hash):
+        log.error("DASHBOARD_PASSWORD_HASH tidak valid (%s): login pasti gagal. "
+                  "Buat ulang dengan `python -m app.auth`, cek dengan `python -m app.auth --check`.", problem)
     if getattr(app.state, "source", None) is None:
         settings = get_settings()
         source = create_source(settings)
@@ -112,7 +115,7 @@ def current_user(request: Request) -> str | None:
     if not settings.auth_enabled:
         return None
     user = _signer(settings).verify(request.cookies.get(COOKIE_NAME))
-    return user if user == settings.dashboard_username else None
+    return user if user == settings.dashboard_username.strip() else None
 
 
 @app.middleware("http")
@@ -161,11 +164,17 @@ async def login_submit(request: Request):
     if wait:
         return _login_page(f"Terlalu banyak percobaan gagal. Coba lagi dalam {wait // 60 + 1} menit.",
                            next_url, username, status=429)
-    user_ok = secrets.compare_digest(username.encode(), settings.dashboard_username.encode())
+    username = username.strip()  # spasi tak sengaja (autofill / keyboard HP) tidak membuat login gagal
+    user_ok = secrets.compare_digest(username.encode(), settings.dashboard_username.strip().encode())
     pass_ok = verify_password(password, settings.dashboard_password_hash)  # selalu dihitung: waktu respons sama
     if not (user_ok and pass_ok):
         login_limiter.failed(ip)
-        log.warning("Login gagal dari %s", ip)
+        # Alasan hanya ditulis di log server (bukan di halaman), agar pemilik tahu apa yang perlu diperbaiki
+        reason = ("username tidak cocok dengan DASHBOARD_USERNAME" if not user_ok else
+                  f"DASHBOARD_PASSWORD_HASH tidak valid ({hash_problem(settings.dashboard_password_hash)})"
+                  if hash_problem(settings.dashboard_password_hash) else
+                  "password tidak cocok dengan DASHBOARD_PASSWORD_HASH")
+        log.warning("Login gagal dari %s: %s. Cek: python -m app.auth --check", ip, reason)
         return _login_page("Username atau password salah.", next_url, username, status=401)
     login_limiter.reset(ip)
     signer = _signer(settings)

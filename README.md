@@ -139,6 +139,12 @@ dan API yang dibuka tanpa login diarahkan ke `/login`, lalu kembali ke dashboard
 - `DASHBOARD_TOKEN` tetap bisa dipakai sebagai lapisan kedua untuk aksi trading.
 - Smoke test dengan login aktif: `python scripts/smoke_test.py --user lukman --password RAHASIA`.
 
+**Login selalu gagal (401)?** Jalankan `python -m app.auth --check` dari folder yang sama dengan
+`uvicorn` (biasanya `backend`). Perintah ini menunjukkan file `.env` mana yang dibaca, apakah format
+hash benar, apakah ada salinan `.env` lain yang isinya berbeda, lalu mengecek password Anda terhadap
+hash tersebut tanpa menampilkannya. Log server juga menyebut alasannya (username atau password tidak cocok).
+Setiap kali `.env` diubah, restart `uvicorn`.
+
 ### Nama simbol broker
 
 Banyak broker memberi akhiran pada simbol, misalnya `XAUUSD.m` atau `BTCUSD#`.
