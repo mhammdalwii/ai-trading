@@ -26,7 +26,7 @@ from .backtest import run_backtest
 from .config import SYMBOLS, TIMEFRAMES, Settings, get_settings
 from .data_sources import TIMEFRAME_MINUTES, DataSource, DataSourceError, create_source
 from .models import CandleSet, HealthStatus, MultiTimeframe, Tick
-from .news import ForexFactoryProvider, MyfxbookProvider, NewsFilter, NewsProvider
+from .news import ForexFactoryProvider, MyfxbookProvider, NewsFilter, NewsProvider, make_ssl_context
 from .trading import TradeRejected, execute_signal, log_order, read_order_log
 
 log = logging.getLogger("trading")
@@ -37,10 +37,15 @@ ANALYSIS_BARS = 300
 
 def create_news_filter(settings: Settings) -> NewsFilter:
     available = {"myfxbook": MyfxbookProvider, "forexfactory": ForexFactoryProvider}
+    context = make_ssl_context(settings.news_ca_bundle)
     providers: list[NewsProvider] = [
-        available[name.strip()]() for name in settings.news_sources.split(",") if name.strip() in available
+        available[name.strip()](context=context)
+        for name in settings.news_sources.split(",") if name.strip() in available
     ]
-    return NewsFilter(providers, window_minutes=settings.news_window_minutes)
+    return NewsFilter(providers, window_minutes=settings.news_window_minutes,
+                      cache_seconds=settings.news_cache_minutes * 60,
+                      retry_seconds=int(settings.news_retry_minutes * 60),
+                      cache_path=settings.news_cache_path or None)
 
 
 @asynccontextmanager
@@ -337,7 +342,7 @@ def news_calendar(news: NewsFilter = Depends(get_news), hours: int = Query(24, g
         e.as_dict() for e in sorted(news.events(), key=lambda e: e.time)
         if e.impact == "High" and e.currency in currencies and now - news.window <= e.time <= now + timedelta(hours=hours)
     ]
-    return {"source": news.source, "error": news.error, "events": events,
+    return {**news.status(), "events": events,
             "blocked_symbols": [s for s in SYMBOLS if news.check(s, now)["blocked"]]}
 
 

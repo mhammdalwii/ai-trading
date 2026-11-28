@@ -74,3 +74,139 @@ def test_all_providers_fail_reports_error():
 
     res = NewsFilter([Broken()]).check("EURUSD", NOW)
     assert res["blocked"] is False and "down" in res["error"] and res["source"] is None
+
+
+# ---------------------------------------------------------------- cache & backoff
+import email.message  # noqa: E402
+import json  # noqa: E402
+import ssl  # noqa: E402
+import urllib.error  # noqa: E402
+
+from app.news import explain_error  # noqa: E402
+
+
+class Clock:
+    def __init__(self, t=1_000_000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+class Flaky(NewsProvider):
+    """Sumber uji: berhasil atau melempar error sesuai antrian, menghitung jumlah panggilan."""
+
+    def __init__(self, name, results):
+        self.name, self.results, self.calls = name, list(results), 0
+
+    def fetch(self):
+        self.calls += 1
+        r = self.results.pop(0) if len(self.results) > 1 else self.results[0]
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+
+def http_429(retry_after=None):
+    headers = email.message.Message()
+    if retry_after:
+        headers["Retry-After"] = str(retry_after)
+    return urllib.error.HTTPError("https://x", 429, "Too Many Requests", headers, None)
+
+
+EV = [NewsEvent(NOW, "USD", "NFP", "High")]
+SSL_ERR = urllib.error.URLError(ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] self-signed certificate"))
+
+
+def test_success_cached_for_cache_seconds():
+    clock, p = Clock(), Flaky("ff", [EV])
+    f = NewsFilter([p], cache_seconds=3600, clock=clock)
+    f.events(); clock.t += 3500; f.events()
+    assert p.calls == 1
+    clock.t += 200; f.events()
+    assert p.calls == 2
+
+
+def test_cache_file_survives_restart(tmp_path):
+    path, clock = str(tmp_path / "news.json"), Clock()
+    p1 = Flaky("forexfactory", [EV])
+    NewsFilter([p1], cache_path=path, clock=clock).events()
+    assert json.load(open(path))["source"] == "forexfactory"
+    # Restart 10 menit kemudian: tidak memanggil sumber lagi (menghindari HTTP 429)
+    clock.t += 600
+    p2 = Flaky("forexfactory", [http_429()])
+    f2 = NewsFilter([p2], cache_path=path, clock=clock)
+    assert f2.check("XAUUSD", NOW)["blocked"] is True
+    assert p2.calls == 0 and f2.source == "forexfactory" and f2.stale is False
+
+
+def test_failure_keeps_last_good_calendar_as_stale():
+    clock = Clock()
+    p = Flaky("forexfactory", [EV, http_429()])
+    f = NewsFilter([p], cache_seconds=60, clock=clock)
+    f.events(); clock.t += 120
+    res = f.check("EURUSD", NOW)
+    assert res["blocked"] is True and res["stale"] is True and res["source"] == "forexfactory"
+    assert "429" in res["error"]
+    assert f.status()["fetched_at"] is not None
+
+
+def test_429_backoff_respects_retry_after_and_minimum():
+    clock = Clock()
+    p = Flaky("forexfactory", [http_429(retry_after=900)])
+    f = NewsFilter([p], retry_seconds=120, clock=clock)
+    f.events()
+    clock.t += 130; f.events()           # retry umum lewat, tapi sumber masih dijeda (Retry-After 900)
+    assert p.calls == 1 and "dijeda" in f.error
+    clock.t += 800; f.events()
+    assert p.calls == 2
+
+
+def test_429_without_header_waits_at_least_five_minutes():
+    clock = Clock()
+    p = Flaky("forexfactory", [http_429()])
+    f = NewsFilter([p], retry_seconds=120, clock=clock)
+    f.events(); clock.t += 250; f.events()   # masih dalam jeda 5 menit
+    assert p.calls == 1
+    clock.t += 130; f.events()               # 380 detik: jeda habis, dicoba lagi
+    assert p.calls == 2
+
+
+def test_backoff_grows_for_repeated_errors():
+    clock = Clock()
+    p = Flaky("myfxbook", [OSError("down")])
+    f = NewsFilter([p], retry_seconds=120, clock=clock)
+    f.events()                            # gagal 1 -> jeda 120 s
+    clock.t += 121; f.events()            # gagal 2 -> jeda 240 s
+    clock.t += 121; f.events()
+    assert p.calls == 2
+    clock.t += 121; f.events()
+    assert p.calls == 3
+
+
+def test_second_source_used_while_first_backed_off():
+    clock = Clock()
+    bad, good = Flaky("myfxbook", [SSL_ERR]), Flaky("forexfactory", [EV])
+    f = NewsFilter([bad, good], cache_seconds=60, clock=clock)
+    assert f.check("XAUUSD", NOW)["source"] == "forexfactory"
+    clock.t += 61; f.events()
+    assert bad.calls == 1 and good.calls == 2   # myfxbook masih dijeda, tidak dipanggil tiap menit
+
+
+def test_ssl_error_message_is_actionable():
+    msg = explain_error(SSL_ERR)
+    assert "sertifikat SSL" in msg and "README" in msg
+    assert "429" in explain_error(http_429())
+
+
+def test_corrupt_cache_file_ignored(tmp_path):
+    path = tmp_path / "news.json"
+    path.write_text("{rusak")
+    f = NewsFilter([Flaky("ff", [EV])], cache_path=str(path), clock=Clock())
+    assert f.check("XAUUSD", NOW)["blocked"] is True
+
+
+def test_ssl_verification_always_on():
+    from app.news import make_ssl_context
+    ctx = make_ssl_context()
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname

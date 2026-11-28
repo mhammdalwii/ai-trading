@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     # Urutan sumber kalender berita, dipisah koma: myfxbook, forexfactory, none
     news_sources: str = "myfxbook,forexfactory"
     news_window_minutes: int = 30
+    # Kalender terakhir yang berhasil disimpan di sini, dipakai ulang saat restart / sumber gagal
+    news_cache_path: str = "data/news_cache.json"
+    news_cache_minutes: int = 60  # kalender jarang berubah; jangan ambil terlalu sering (ForexFactory membatasi)
+    news_retry_minutes: float = 2  # jeda sebelum mencoba lagi setelah semua sumber gagal
+    # File PEM sertifikat CA tambahan (antivirus / proxy kantor yang memeriksa HTTPS). Verifikasi SSL tetap aktif.
+    news_ca_bundle: str = ""
 
     # Eksekusi order
     default_lot: float = 0.01
