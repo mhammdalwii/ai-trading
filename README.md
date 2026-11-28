@@ -85,6 +85,35 @@ dan skrip `scripts/smoke_test.py`). Setelah lulus, lanjut ke VPS:
 - Order dari dashboard memakai magic number `MAGIC_NUMBER` sehingga mudah dibedakan di MT5.
 - Server hanya mendengarkan di `127.0.0.1` secara default. Jika dibuka dari perangkat lain, aktifkan **Login dashboard** (di bawah) dan isi `DASHBOARD_TOKEN`.
 
+### Kalender berita
+
+Kalender high impact diambil dari Myfxbook, dengan ForexFactory sebagai cadangan. Hasil terakhir yang
+berhasil disimpan di `NEWS_CACHE_PATH` dan dipakai lagi saat aplikasi restart, sehingga sumber tidak
+dipanggil berulang-ulang. Kalender diambil ulang tiap `NEWS_CACHE_MINUTES` menit (default 60).
+Jika semua sumber gagal, dashboard tetap memakai kalender terakhir dengan label **"Berita: data cache"**.
+Sumber yang gagal dijeda dulu: 2 menit dan seterusnya naik bertahap, sedangkan HTTP 429 minimal 5 menit
+(atau sesuai `Retry-After`).
+
+Cek status: buka `http://127.0.0.1:8000/api/news`, lalu lihat `source`, `stale` dan `error`.
+
+| Error | Arti | Solusi |
+|---|---|---|
+| `forexfactory: HTTP 429` | Terlalu sering meminta data (misalnya sering restart) | Tunggu. Cache dan jeda otomatis mencegahnya terulang |
+| `myfxbook: sertifikat SSL tidak tepercaya` / `CERTIFICATE_VERIFY_FAILED ... self-signed` | Ada yang "menyadap" HTTPS di antara komputer dan Myfxbook | Lihat di bawah |
+
+Mencari penyebab error sertifikat: buka https://www.myfxbook.com/rss/forex-economic-calendar-events di
+browser **di komputer yang sama**.
+
+- **Browser menampilkan halaman blokir atau peringatan keamanan** (misalnya halaman blokir ISP):
+  situsnya diblokir jaringan Anda. Ganti DNS (misalnya 1.1.1.1), pakai VPN, atau pakai ForexFactory saja
+  dengan `NEWS_SOURCES=forexfactory`.
+- **Browser membuka normal tanpa peringatan**: antivirus (fitur "HTTPS scanning" / "Web Shield") atau proxy
+  kantor memeriksa koneksi HTTPS dengan sertifikatnya sendiri. Matikan fitur itu untuk Python/Docker,
+  atau ekspor sertifikat root-nya ke file `.pem`, lalu isi `NEWS_CA_BUNDLE=C:\path\antivirus-root.pem`.
+  Di Docker, file itu harus dipasang ke container (volume), lalu `NEWS_CA_BUNDLE` diisi dengan path di dalam container.
+
+Verifikasi SSL tidak pernah dimatikan, karena tanpanya data berita bisa dipalsukan pihak ketiga.
+
 ### Login dashboard
 
 Dashboard bisa dikunci dengan username dan password (satu pengguna). Setelah aktif, setiap halaman

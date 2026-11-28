@@ -2,14 +2,21 @@
 
 Sumber utama: RSS kalender ekonomi Myfxbook. Myfxbook tidak punya API resmi, jadi formatnya
 bisa berubah. Jika gagal, dipakai cadangan kalender ForexFactory (JSON mingguan).
+
+Agar tidak diblokir sumber (HTTP 429), kalender terakhir yang berhasil disimpan ke file
+(NEWS_CACHE_PATH) dan dipakai lagi saat aplikasi restart, dan sumber yang gagal diberi jeda
+(backoff) sebelum dicoba lagi.
 """
 from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import ssl
 import threading
 import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from abc import ABC, abstractmethod
@@ -61,10 +68,33 @@ class NewsProvider(ABC):
     def fetch(self) -> list[NewsEvent]: ...
 
 
-def _http_get(url: str, timeout: float = 10) -> bytes:
+def make_ssl_context(ca_bundle: str = "") -> ssl.SSLContext:
+    """Konteks SSL dengan verifikasi sertifikat SELALU aktif.
+
+    ca_bundle (NEWS_CA_BUNDLE) = file PEM tambahan yang dipercaya, misalnya sertifikat root
+    antivirus / proxy kantor yang memeriksa HTTPS. Sertifikat bawaan sistem tetap dipakai.
+    """
+    ctx = ssl.create_default_context()
+    if ca_bundle:
+        ctx.load_verify_locations(cafile=ca_bundle)
+    return ctx
+
+
+def _http_get(url: str, timeout: float = 10, context: ssl.SSLContext | None = None) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - URL tetap
+    with urllib.request.urlopen(req, timeout=timeout, context=context) as resp:  # noqa: S310 - URL tetap
         return resp.read()
+
+
+def explain_error(exc: Exception) -> str:
+    """Pesan error yang bisa ditindaklanjuti, bukan hanya teks mentah dari urllib."""
+    text = str(exc)
+    if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
+        return "HTTP 429: terlalu banyak request, sumber membatasi sementara"
+    if "CERTIFICATE_VERIFY_FAILED" in text or isinstance(exc, ssl.SSLCertVerificationError):
+        return ("sertifikat SSL tidak tepercaya (koneksi kemungkinan disadap antivirus/proxy, "
+                "atau situs diblokir ISP). Lihat bagian Kalender berita di README")
+    return text
 
 
 def _normalize_impact(text: str) -> str | None:
@@ -78,8 +108,9 @@ def _normalize_impact(text: str) -> str | None:
 class MyfxbookProvider(NewsProvider):
     name = "myfxbook"
 
-    def __init__(self, url: str = MYFXBOOK_RSS):
+    def __init__(self, url: str = MYFXBOOK_RSS, context: ssl.SSLContext | None = None):
         self.url = url
+        self.context = context
 
     @staticmethod
     def parse(xml_bytes: bytes) -> list[NewsEvent]:
@@ -109,14 +140,15 @@ class MyfxbookProvider(NewsProvider):
         return events
 
     def fetch(self) -> list[NewsEvent]:
-        return self.parse(_http_get(self.url))
+        return self.parse(_http_get(self.url, context=self.context))
 
 
 class ForexFactoryProvider(NewsProvider):
     name = "forexfactory"
 
-    def __init__(self, url: str = FOREXFACTORY_JSON):
+    def __init__(self, url: str = FOREXFACTORY_JSON, context: ssl.SSLContext | None = None):
         self.url = url
+        self.context = context
 
     @staticmethod
     def parse(raw: bytes) -> list[NewsEvent]:
@@ -131,7 +163,7 @@ class ForexFactoryProvider(NewsProvider):
         return out
 
     def fetch(self) -> list[NewsEvent]:
-        return self.parse(_http_get(self.url))
+        return self.parse(_http_get(self.url, context=self.context))
 
 
 class StaticProvider(NewsProvider):
@@ -147,41 +179,126 @@ class StaticProvider(NewsProvider):
 
 
 class NewsFilter:
-    """Ambil kalender dari beberapa sumber (urut prioritas), cache 15 menit."""
+    """Ambil kalender dari beberapa sumber (urut prioritas).
 
-    def __init__(self, providers: list[NewsProvider], window_minutes: int = 30, cache_seconds: int = 900):
+    - Hasil berhasil dipakai `cache_seconds` (default 1 jam) dan disimpan ke `cache_path`,
+      jadi restart aplikasi tidak langsung memanggil sumber lagi.
+    - Jika semua sumber gagal, kalender terakhir yang berhasil tetap dipakai (stale) dan
+      dicoba lagi setelah `retry_seconds`.
+    - Sumber yang gagal diberi jeda bertingkat. HTTP 429 mengikuti Retry-After, minimal 5 menit.
+    """
+
+    def __init__(self, providers: list[NewsProvider], window_minutes: int = 30, cache_seconds: int = 3600,
+                 retry_seconds: int = 120, cache_path: str | None = None, max_stale_days: float = 7,
+                 clock=time.time):
         self.providers = providers
         self.window = timedelta(minutes=window_minutes)
         self.cache_seconds = cache_seconds
+        self.retry_seconds = retry_seconds
+        self.cache_path = cache_path
+        self.max_stale_seconds = max_stale_days * 86400
+        self.clock = clock
         self._lock = threading.Lock()
         self._events: list[NewsEvent] = []
-        self._fetched_at = 0.0
+        self._fetched_at = 0.0      # kapan data terakhir berhasil diambil (epoch)
+        self._next_refresh = 0.0    # kapan boleh mencoba lagi (epoch)
+        self._last_source: str | None = None
+        self._backoff: dict[str, tuple[float, float]] = {}  # nama sumber -> (boleh dicoba lagi, jeda terakhir)
         self.source: str | None = None
         self.error: str | None = None
+        self.stale = False
+        self._load_cache()
+
+    # ------------------------------------------------------------ cache file
+    def _load_cache(self) -> None:
+        if not self.cache_path or not self.providers or not os.path.exists(self.cache_path):
+            return
+        try:
+            with open(self.cache_path, encoding="utf-8") as fh:
+                data = json.load(fh)
+            events = [NewsEvent(datetime.fromisoformat(e["time"]), e["currency"], e["title"], e["impact"])
+                      for e in data["events"]]
+            fetched_at, source = float(data["fetched_at"]), data["source"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            log.warning("Cache kalender %s tidak bisa dibaca: %s", self.cache_path, exc)
+            return
+        if self.clock() - fetched_at > self.max_stale_seconds:
+            return
+        self._events, self._fetched_at, self._last_source = events, fetched_at, source
+        self._next_refresh = fetched_at + self.cache_seconds
+        self.source, self.stale = source, False
+        log.info("Kalender berita dimuat dari cache (%s, %d berita)", source, len(events))
+
+    def _save_cache(self) -> None:
+        if not self.cache_path:
+            return
+        try:
+            os.makedirs(os.path.dirname(self.cache_path) or ".", exist_ok=True)
+            tmp = f"{self.cache_path}.tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"source": self._last_source, "fetched_at": self._fetched_at,
+                           "events": [e.as_dict() for e in self._events]}, fh)
+            os.replace(tmp, self.cache_path)
+        except OSError as exc:
+            log.warning("Cache kalender %s tidak bisa disimpan: %s", self.cache_path, exc)
+
+    # ------------------------------------------------------------ ambil data
+    def _delay_after(self, name: str, exc: Exception) -> float:
+        prev = self._backoff.get(name, (0.0, 0.0))[1]
+        if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            try:
+                wait = float(retry_after) if retry_after else 0.0
+            except ValueError:
+                wait = 0.0
+            return min(max(wait, 300.0, prev * 2), 3600.0)
+        return min(max(self.retry_seconds, prev * 2), 1800.0)
 
     def _refresh(self) -> None:
+        now = self.clock()
         if not self.providers:
-            self.source, self.error, self._events = "disabled", None, []
-            self._fetched_at = time.monotonic()
+            self.source, self.error, self.stale, self._events = "disabled", None, False, []
+            self._fetched_at, self._next_refresh = now, now + self.cache_seconds
             return
         errors = []
         for p in self.providers:
+            until, _ = self._backoff.get(p.name, (0.0, 0.0))
+            if now < until:
+                errors.append(f"{p.name}: dijeda, dicoba lagi dalam {int((until - now) // 60) + 1} menit")
+                continue
             try:
-                self._events = p.fetch()
-                self.source, self.error = p.name, None
-                self._fetched_at = time.monotonic()
-                return
+                events = p.fetch()
             except Exception as exc:  # noqa: BLE001 - sumber eksternal, apa pun bisa gagal
-                log.warning("Gagal ambil kalender dari %s: %s", p.name, exc)
-                errors.append(f"{p.name}: {exc}")
+                delay = self._delay_after(p.name, exc)
+                self._backoff[p.name] = (now + delay, delay)
+                msg = explain_error(exc)
+                log.warning("Gagal ambil kalender dari %s: %s (jeda %d detik)", p.name, msg, delay)
+                errors.append(f"{p.name}: {msg}")
+                continue
+            self._backoff.pop(p.name, None)
+            self._events, self._last_source, self._fetched_at = events, p.name, now
+            self.source, self.error, self.stale = p.name, None, False
+            self._next_refresh = now + self.cache_seconds
+            self._save_cache()
+            return
         self.error = "; ".join(errors)
-        self._fetched_at = time.monotonic()  # jangan spam request saat semua sumber gagal
+        self._next_refresh = now + self.retry_seconds
+        if self._last_source and now - self._fetched_at <= self.max_stale_seconds:
+            # Pakai kalender terakhir yang berhasil: lebih baik daripada filter berita mati
+            self.source, self.stale = self._last_source, True
+        else:
+            self.source, self.stale, self._events = None, False, []
 
     def events(self) -> list[NewsEvent]:
         with self._lock:
-            if not self._fetched_at or time.monotonic() - self._fetched_at > self.cache_seconds:
+            if self.clock() >= self._next_refresh:
                 self._refresh()
             return list(self._events)
+
+    def status(self) -> dict:
+        return {"source": self.source, "error": self.error, "stale": self.stale,
+                "fetched_at": datetime.fromtimestamp(self._fetched_at, timezone.utc).isoformat()
+                if self._fetched_at else None}
 
     def check(self, symbol: str, now: datetime) -> dict:
         currencies = SYMBOL_CURRENCIES.get(symbol, ())
@@ -194,4 +311,5 @@ class NewsFilter:
             "events": [e.as_dict() for e in sorted(upcoming, key=lambda e: e.time)],
             "source": self.source,
             "error": self.error,
+            "stale": self.stale,
         }

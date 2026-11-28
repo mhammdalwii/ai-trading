@@ -227,7 +227,12 @@ async function loadNews() {
     if (n.blocked_symbols.length) { pill.className = "pill warn"; pill.textContent = `WAIT & SEE: ${n.blocked_symbols.join(", ")}`; }
     else if (n.source === "disabled") { pill.className = "pill warn"; pill.textContent = "Filter berita nonaktif"; }
     else if (!n.source) { pill.className = "pill bad"; pill.textContent = "Kalender berita tidak tersedia"; }
+    else if (n.stale) {
+      const at = n.fetched_at ? new Date(n.fetched_at).toLocaleString("id-ID", { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "?";
+      pill.className = "pill warn"; pill.textContent = `Berita: data cache ${at} (${n.source})`;
+    }
     else { pill.className = "pill ok"; pill.textContent = `Berita: aman (${n.source})`; }
+    pill.title = n.error || "";
     $("news").innerHTML = n.events.length ? n.events.map((e) => `<li><span class="mono">${new Date(e.time).toLocaleString("id-ID", { weekday: "short", hour: "2-digit", minute: "2-digit" })}</span>
       <strong>${esc(e.currency)}</strong> ${esc(e.title)}</li>`).join("")
       : `<li class="muted">${n.source ? "Tidak ada berita high impact" : esc(n.error || "Tidak ada data")}</li>`;
