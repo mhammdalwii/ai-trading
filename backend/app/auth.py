@@ -127,15 +127,16 @@ def safe_next(target: str | None) -> str:
 
 
 def main() -> None:
-    import getpass
+    from getpass import getpass
 
-    pw = getpass.getpass("Password baru dashboard: ")
-    if len(pw) < 8:
-        raise SystemExit("Password minimal 8 karakter.")
-    if pw != getpass.getpass("Ulangi password: "):
-        raise SystemExit("Password tidak sama.")
+    first = getpass("Kata sandi baru dashboard (min. 8 karakter): ")
+    if len(first) < 8:
+        raise SystemExit("Kata sandi minimal 8 karakter.")
+    if first != getpass("Ulangi kata sandi: "):
+        raise SystemExit("Kata sandi tidak sama.")
+    env_key = "DASHBOARD_PASSWORD_HASH"
     print("\nSalin baris ini ke file .env:\n")
-    print(f"DASHBOARD_PASSWORD_HASH={hash_password(pw)}")
+    print(env_key, hash_password(first), sep="=")
 
 
 if __name__ == "__main__":

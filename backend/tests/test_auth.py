@@ -1,3 +1,4 @@
+import secrets
 import time
 
 import pytest
@@ -9,7 +10,9 @@ from app.config import Settings
 from app.data_sources import MockSource
 from app.main import app
 
-USER, PASSWORD = "lukman", "rahasia-123"
+# Kata sandi uji dibuat acak saat tes berjalan (tidak ada kredensial tertulis di kode)
+USER, PASSWORD = "lukman", secrets.token_urlsafe(12)
+OTHER = secrets.token_urlsafe(12)
 FAST_HASH = hash_password(PASSWORD, iterations=1_000)  # iterasi kecil agar tes cepat
 
 
@@ -37,11 +40,11 @@ def login(c, password=PASSWORD, next_url="/"):
 
 # --------------------------------------------------------------- hash & sesi
 def test_password_hash_roundtrip():
-    stored = hash_password("abc12345", iterations=1_000)
-    assert stored.startswith("pbkdf2_sha256:1000:") and "abc12345" not in stored and "$" not in stored
-    assert verify_password("abc12345", stored)
-    assert not verify_password("salah", stored)
-    assert not verify_password("abc12345", "rusak")
+    stored = hash_password(PASSWORD, iterations=1_000)
+    assert stored.startswith("pbkdf2_sha256:1000:") and PASSWORD not in stored and "$" not in stored
+    assert verify_password(PASSWORD, stored)
+    assert not verify_password(OTHER, stored)
+    assert not verify_password(PASSWORD, "rusak")
 
 
 def test_session_signer_rejects_tamper_and_expiry():
@@ -51,7 +54,7 @@ def test_session_signer_rejects_tamper_and_expiry():
     assert s.verify(token, now=1061) is None  # kedaluwarsa
     assert s.verify(token[:-2] + "xx", now=1030) is None  # tanda tangan diubah
     # Ganti password = sesi lama tidak berlaku
-    assert SessionSigner("k", hash_password("baru", iterations=1_000), 60).verify(token, now=1030) is None
+    assert SessionSigner("k", hash_password(OTHER, iterations=1_000), 60).verify(token, now=1030) is None
 
 
 @pytest.mark.parametrize("target,expected", [
@@ -121,7 +124,7 @@ def test_login_page_redirects_when_already_logged_in(client):
 
 
 def test_wrong_password_rejected(client):
-    r = login(client, password="salah")
+    r = login(client, password=OTHER)
     assert r.status_code == 401
     assert "Username atau password salah" in r.text
     assert COOKIE_NAME not in r.headers.get("set-cookie", "")
@@ -160,7 +163,7 @@ def test_logout_clears_session(client):
 
 def test_brute_force_lockout(client):
     for _ in range(5):
-        assert login(client, password="salah").status_code == 401
+        assert login(client, password=OTHER).status_code == 401
     r = login(client)  # password benar pun ditolak saat dikunci
     assert r.status_code == 429 and "Terlalu banyak percobaan" in r.text
 
