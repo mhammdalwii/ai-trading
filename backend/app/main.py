@@ -138,6 +138,18 @@ def _login_page(error: str = "", next_url: str = "/", username: str = "", status
     return HTMLResponse(page, status_code=status, headers={"Cache-Control": "no-store"})
 
 
+NO_CACHE = {"Cache-Control": "no-cache"}  # browser wajib cek versi terbaru (pakai ETag, tetap cepat)
+
+
+@app.middleware("http")
+async def revalidate_frontend(request: Request, call_next):
+    """Tanpa ini browser bisa memakai app.js/style.css versi lama dari cache setelah aplikasi diperbarui."""
+    resp = await call_next(request)
+    if request.url.path.startswith("/static/") and not request.url.path.startswith("/static/vendor/"):
+        resp.headers.setdefault("Cache-Control", "no-cache")
+    return resp
+
+
 @app.get("/healthz", include_in_schema=False)
 def healthz():
     """Cek hidup untuk Docker HEALTHCHECK (tanpa login, tanpa data akun)."""
@@ -510,5 +522,10 @@ if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
 
     @app.get("/", include_in_schema=False)
-    def index():
-        return FileResponse(FRONTEND_DIR / "index.html")
+    def index(request: Request):
+        # Nama user + tombol Keluar langsung dari server, jadi tetap tampil walau JavaScript lambat/gagal
+        user = current_user(request)
+        page = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+        page = (page.replace("__LOGOUT_CLASS__", "" if user else "hidden")
+                    .replace("__USER__", html.escape(user or "")))
+        return HTMLResponse(page, headers=NO_CACHE)

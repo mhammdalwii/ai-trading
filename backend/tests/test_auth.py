@@ -239,3 +239,29 @@ def test_check_command(tmp_path, monkeypatch, capsys):
     (tmp_path / "app" / ".env").write_text(f"DASHBOARD_USERNAME={USER}\nDASHBOARD_PASSWORD_HASH=lama\n")
     assert check() == 1
     assert "BERBEDA" in capsys.readouterr().out
+
+
+# ------------------------------------------------- nama user + tombol Keluar di dashboard
+def test_dashboard_shows_username_and_logout(client):
+    login(client)
+    r = client.get("/")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
+    assert f'<span id="userName">{USER}</span>' in r.text
+    assert 'id="logoutForm" class=""' in r.text and 'action="/logout"' in r.text
+    assert "__USER__" not in r.text and "__LOGOUT_CLASS__" not in r.text
+
+
+def test_dashboard_hides_logout_when_auth_disabled():
+    settings = Settings(data_source="mock", news_sources="")
+    source = MockSource(settings)
+    source.connect()
+    app.state.source, app.state.settings = source, settings
+    with TestClient(app, follow_redirects=False) as c:
+        r = c.get("/")
+        assert 'id="logoutForm" class="hidden"' in r.text and "__USER__" not in r.text
+    app.state.source = app.state.settings = app.state.news = None
+
+
+def test_frontend_assets_not_served_stale(client):
+    login(client)
+    assert client.get("/static/app.js").headers["cache-control"] == "no-cache"
