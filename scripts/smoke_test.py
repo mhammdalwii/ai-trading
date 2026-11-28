@@ -3,6 +3,7 @@
 Pakai (Windows / Mac / Linux, cukup Python 3.10+ tanpa library tambahan):
     python scripts/smoke_test.py
     python scripts/smoke_test.py --url http://127.0.0.1:8000 --token TOKEN_DASHBOARD
+    python scripts/smoke_test.py --user admin --password RAHASIA   # jika login dashboard aktif
     python scripts/smoke_test.py --ai        # ikut uji Penjelasan AI (memanggil Claude jika API key diisi, ada biaya kecil)
 
 Hasil: setiap pengecekan ditandai OK / PERINGATAN / GAGAL. Exit code 1 jika ada yang GAGAL.
@@ -10,16 +11,21 @@ Hasil: setiap pengecekan ditandai OK / PERINGATAN / GAGAL. Exit code 1 jika ada 
 from __future__ import annotations
 
 import argparse
+import http.cookiejar
 import json
+import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 SYMBOLS = ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD"]
 TRADE_MODE = {0: "DEMO", 1: "CONTEST", 2: "REAL"}
 
 results: list[tuple[str, str, str]] = []
+# Menyimpan cookie sesi setelah login
+opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
 def record(status: str, name: str, detail: str = "") -> None:
@@ -36,7 +42,7 @@ def call(base: str, path: str, token: str, method: str = "GET", body: dict | Non
         req.add_header("X-Dashboard-Token", token)
     t0 = time.monotonic()
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as res:
+        with opener.open(req, timeout=timeout) as res:
             return res.status, json.loads(res.read() or b"null"), time.monotonic() - t0
     except urllib.error.HTTPError as exc:
         try:
@@ -50,10 +56,31 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default="http://127.0.0.1:8000")
     ap.add_argument("--token", default="", help="DASHBOARD_TOKEN jika diisi di .env")
+    ap.add_argument("--user", default=os.environ.get("DASHBOARD_USERNAME", ""), help="username login dashboard")
+    ap.add_argument("--password", default=os.environ.get("DASHBOARD_PASSWORD", ""),
+                    help="password login dashboard (atau env DASHBOARD_PASSWORD)")
     ap.add_argument("--ai", action="store_true", help="uji juga POST /api/ai/XAUUSD")
     args = ap.parse_args()
     base, token = args.url, args.token
     print(f"Menguji {base}\n")
+
+    # 0. Login (jika DASHBOARD_USERNAME/DASHBOARD_PASSWORD_HASH diisi di server)
+    if args.user:
+        data = urllib.parse.urlencode({"username": args.user, "password": args.password, "next": "/"}).encode()
+        try:
+            with opener.open(urllib.request.Request(base.rstrip("/") + "/login", data=data, method="POST"), timeout=15) as res:
+                ok = urllib.parse.urlparse(res.url).path != "/login"
+        except urllib.error.HTTPError as exc:
+            ok = False
+            if exc.code == 429:
+                record("FAIL", "Login dashboard", "terlalu banyak percobaan gagal, tunggu 15 menit")
+                return summary()
+        except (urllib.error.URLError, OSError) as exc:
+            record("FAIL", "Login dashboard", f"{exc}. Apakah container/uvicorn sudah jalan?")
+            return summary()
+        record("OK" if ok else "FAIL", "Login dashboard", "berhasil" if ok else "username atau password salah")
+        if not ok:
+            return summary()
 
     # 1. Server hidup
     try:
@@ -61,7 +88,12 @@ def main() -> int:
     except (urllib.error.URLError, OSError) as exc:
         record("FAIL", "Server bisa dihubungi", f"{exc}. Apakah container/uvicorn sudah jalan?")
         return summary()
+    if code == 401:
+        record("FAIL", "Server bisa dihubungi", "login dashboard aktif: jalankan dengan --user dan --password")
+        return summary()
     record("OK" if code == 200 else "FAIL", "Server bisa dihubungi", f"sumber data: {cfg.get('data_source') if cfg else '?'}")
+    if cfg and not cfg.get("auth_enabled"):
+        record("WARN", "Login dashboard", "NONAKTIF: isi DASHBOARD_USERNAME dan DASHBOARD_PASSWORD_HASH di .env")
 
     # 2. Koneksi ke MT5 / mock
     code, h, _ = call(base, "/api/health", token)

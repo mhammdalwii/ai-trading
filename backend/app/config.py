@@ -48,6 +48,20 @@ class Settings(BaseSettings):
     dashboard_token: str = ""
     order_log_path: str = "data/orders.jsonl"
 
+    # Login dashboard (satu pengguna). Aktif jika username DAN hash password diisi.
+    # Buat hash: python -m app.auth
+    dashboard_username: str = ""
+    dashboard_password_hash: str = ""
+    # Kunci tanda tangan cookie sesi. Kosong = kunci acak, semua orang harus login ulang tiap restart.
+    session_secret: str = ""
+    session_max_age_hours: float = 12.0
+    # true jika dashboard dibuka lewat HTTPS (cookie hanya dikirim lewat koneksi aman)
+    session_cookie_secure: bool = False
+
+    @property
+    def auth_enabled(self) -> bool:
+        return bool(self.dashboard_username and self.dashboard_password_hash)
+
     # Auto-Trigger (langkah 4). Saklar selalu OFF saat aplikasi baru dijalankan.
     auto_min_confidence: float = 80.0  # eksekusi hanya jika skor DI ATAS nilai ini
     auto_lot: float = 0.01

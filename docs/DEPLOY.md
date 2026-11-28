@@ -158,7 +158,10 @@ Buka http://localhost:8000.
 
 Jangan ganti `APP_BIND=0.0.0.0` begitu saja: Docker melewati aturan `ufw`, sehingga port langsung terbuka
 ke internet. `DASHBOARD_TOKEN` hanya melindungi aksi trading, bukan data akun. Jika ingin akses dari HP,
-lebih aman pakai VPN (misalnya Tailscale) atau reverse proxy HTTPS dengan login.
+lebih aman pakai VPN (misalnya Tailscale) atau reverse proxy HTTPS. Apa pun caranya, aktifkan dulu
+**Login dashboard** (`DASHBOARD_USERNAME`, `DASHBOARD_PASSWORD_HASH`, `SESSION_SECRET`, lihat README) agar
+data akun ikut terkunci, dan isi `SESSION_COOKIE_SECURE=true` jika memakai HTTPS. Buat hash di VPS dengan
+`docker compose run --rm app python -m app.auth`.
 
 ## Catatan
 
