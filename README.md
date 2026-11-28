@@ -158,11 +158,11 @@ mengecek semua pair setiap `AUTO_INTERVAL_SECONDS` dan membuka posisi **tanpa ko
 - Tidak ada berita high impact ±30 menit (WAIT & SEE).
 - Belum ada posisi di pair itu, dan total posisi dari dashboard kurang dari `AUTO_MAX_OPEN_POSITIONS`.
 - Sudah lewat `AUTO_COOLDOWN_MINUTES` sejak auto-trade terakhir di pair itu.
-- Jumlah auto-trade hari ini kurang dari `AUTO_MAX_TRADES_PER_DAY`.
 - Spread tidak lebih dari `AUTO_MAX_SPREAD_RATIO` x jarak SL.
 
 Pengaman tambahan:
 
+- Jumlah auto-trade per hari **tidak dibatasi**.
 - **Selalu OFF saat aplikasi baru dijalankan.** Harus dinyalakan manual setiap kali.
 - **Kill switch**: jika equity turun `AUTO_MAX_DAILY_LOSS_PERCENT` dari equity awal hari, Auto-Trigger mati sendiri.
 - **Akun real ditolak** kecuali `ALLOW_AUTO_ON_REAL_ACCOUNT=true`. Uji minimal beberapa minggu di akun demo dulu.
