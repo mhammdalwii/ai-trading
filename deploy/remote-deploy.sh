@@ -12,6 +12,14 @@ if [ ! -f .env ]; then
   exit 1
 fi
 
+# Skrip start container mt5 dipasang lewat docker-compose; harus file (bukan folder) dan bisa dijalankan
+if [ -f deploy/mt5-start.sh ]; then
+  chmod 755 deploy/mt5-start.sh
+elif grep -Eq '^COMPOSE_PROFILES=.*mt5' .env; then
+  echo "deploy/mt5-start.sh belum ada di $(pwd)/deploy. Unduh dari repo (lihat docs/VPS-PRODUCTION.md)." >&2
+  exit 1
+fi
+
 token=""
 if [ ! -t 0 ]; then
   read -r token || true

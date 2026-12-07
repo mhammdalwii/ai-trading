@@ -33,6 +33,8 @@ services:
     volumes:
       # Instalasi Wine + MT5 + login terminal tersimpan di sini (sekitar 4 GB)
       - mt5_config:/config
+      # Skrip start pengganti: server RPyC langsung di Python Windows (mt5linux bawaan gagal di Python 3.11)
+      - ./deploy/mt5-start.sh:/Metatrader/start.sh:ro
     ports:
       # Layar MT5 via browser. Hanya localhost: buka lewat SSH tunnel, jangan dibuka ke internet.
       - "127.0.0.1:${VNC_PORT:-3000}:3000"

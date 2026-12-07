@@ -134,6 +134,10 @@ docker compose ps
 docker compose logs -f mt5        # Ctrl+C untuk keluar dari log
 ```
 
+Siap jika log menampilkan `[mt5-start] Siap: server RPyC MT5 mendengarkan di port 8001.`
+Skrip start MT5 di container (`deploy/mt5-start.sh`) juga membuka ulang MT5 dan server RPyC otomatis
+jika tertutup atau crash.
+
 ## Langkah 7. Buka dashboard dan layar MT5 lewat SSH tunnel
 
 **Laptop** (biarkan jendela ini terbuka selama memakai dashboard):
