@@ -65,6 +65,7 @@ docker compose up -d --build  # buka http://localhost:8000
 Uji dulu di komputer sendiri: [docs/LOCAL-TEST.md](docs/LOCAL-TEST.md) (mode simulasi, Claude, MT5 demo,
 dan skrip `scripts/smoke_test.py`). Setelah lulus, lanjut ke VPS:
 [docs/DEPLOY.md](docs/DEPLOY.md) (pilihan VPS, GitHub Secrets, login MT5 di container).
+VPS baru: ikuti [docs/VPS-PRODUCTION.md](docs/VPS-PRODUCTION.md) langkah demi langkah.
 
 ## Dashboard
 

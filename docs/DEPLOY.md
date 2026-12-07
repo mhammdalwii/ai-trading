@@ -1,6 +1,10 @@
 # Deploy ke VPS dengan Docker dan CI/CD
 
 > Sebelum mulai, selesaikan dulu uji lokal di [LOCAL-TEST.md](LOCAL-TEST.md).
+>
+> **VPS baru (login root)?** Ikuti panduan langkah demi langkah [VPS-PRODUCTION.md](VPS-PRODUCTION.md):
+> skrip `deploy/bootstrap-vps.sh`, `deploy/setup-env.sh`, dan `deploy/make-deploy-key.sh` mengerjakan
+> bagian 1 sampai 3 di bawah ini secara otomatis.
 
 Panduan ini menjalankan dashboard 24 jam di VPS, dengan update otomatis setiap ada perubahan di branch `main`.
 

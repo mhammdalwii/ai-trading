@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Persiapan sekali jalan untuk VPS Ubuntu 22.04/24.04 (x86_64).
+# Persiapan sekali jalan untuk VPS Ubuntu 22.04/24.04 (x86_64), user biasa yang sudah ada.
+# VPS baru yang masih login root: pakai deploy/bootstrap-vps.sh (docs/VPS-PRODUCTION.md).
 # Jalankan sebagai user biasa yang punya sudo:   bash setup-vps.sh
 set -euo pipefail
 
