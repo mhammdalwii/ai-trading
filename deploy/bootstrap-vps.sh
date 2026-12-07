@@ -26,16 +26,38 @@ die()  { printf '\033[1;31m[x] %s\033[0m\n' "$*" >&2; exit 1; }
 
 home_dir() { getent passwd "$DEPLOY_USER" | cut -d: -f6; }
 
+# Public key utuh? (kunci yang terpotong/terbelah saat disalin dari Command Prompt ditolak)
+valid_key() {
+  local f rc
+  f="$(mktemp)"
+  printf '%s\n' "$1" > "$f"
+  ssh-keygen -l -f "$f" >/dev/null 2>&1 && rc=0 || rc=1
+  rm -f "$f"
+  return "$rc"
+}
+
+# Jumlah kunci login yang valid di authorized_keys, tanpa kunci deploy GitHub Actions
+count_login_keys() {
+  local n=0 line
+  [ -f "$1" ] || { echo 0; return; }
+  while IFS= read -r line; do
+    case "$line" in ""|\#*|*github-actions-deploy*) continue ;; esac
+    valid_key "$line" && n=$((n + 1))
+  done < "$1"
+  echo "$n"
+}
+
 lock_ssh() {
   local keys
   id "$DEPLOY_USER" >/dev/null 2>&1 || die "User $DEPLOY_USER belum ada. Jalankan tahap 1 dulu."
   keys="$(home_dir)/.ssh/authorized_keys"
-  [ -s "$keys" ] || die "$keys kosong. Tambahkan kunci SSH laptop dulu, kalau tidak Anda bisa terkunci di luar."
+  [ "$(count_login_keys "$keys")" -gt 0 ] || die "Tidak ada kunci SSH laptop yang valid di $keys. Tambahkan dulu (docs/VPS-PRODUCTION.md), kalau tidak Anda bisa terkunci di luar."
   cat <<MSG
 
 PENTING: lanjutkan HANYA jika Anda sudah berhasil login di jendela terminal lain dengan:
-    ssh $DEPLOY_USER@IP_VPS
-dan perintah "sudo -v" di sana berhasil. Jangan tutup jendela root ini sampai tes ulang berhasil.
+    ssh -o PasswordAuthentication=no $DEPLOY_USER@IP_VPS
+TANPA ditanya password login (hanya passphrase kunci, jika ada), dan "sudo -v" di sana berhasil.
+Jika ditanya password atau muncul "Permission denied (publickey)", kunci laptop belum terpasang. Jangan tutup jendela root ini sampai tes ulang berhasil.
 MSG
   read -r -p "Sudah berhasil login sebagai $DEPLOY_USER? (ketik ya): " ok
   [ "$ok" = "ya" ] || die "Dibatalkan. Tidak ada yang diubah."
@@ -162,18 +184,24 @@ if [ -s /root/.ssh/authorized_keys ]; then
     [ -n "$line" ] && ! grep -qxF "$line" "$KEYS" && printf '%s\n' "$line" >> "$KEYS"
   done < /root/.ssh/authorized_keys
 fi
-if ! grep -q '^ssh-' "$KEYS" && ! grep -q ' ssh-' "$KEYS"; then
+while [ "$(count_login_keys "$KEYS")" -eq 0 ]; do
   echo
-  echo "Tempel PUBLIC key laptop Anda (satu baris, diawali ssh-ed25519), lalu Enter."
-  echo "Di Windows PowerShell:  type \$env:USERPROFILE\\.ssh\\id_ed25519.pub"
-  echo "(Kosongkan lalu Enter untuk melewati; tahap --kunci-ssh tidak bisa jalan tanpa kunci ini.)"
-  read -r pub
-  case "$pub" in
-    ssh-ed25519\ *|ssh-rsa\ *|ecdsa-sha2-*) printf '%s\n' "$pub" >> "$KEYS"; echo "Kunci ditambahkan." ;;
-    "") warn "Dilewati: belum ada kunci SSH untuk $DEPLOY_USER." ;;
-    *) warn "Itu bukan public key (harus diawali ssh-ed25519). Jalankan ulang skrip ini untuk mencoba lagi." ;;
-  esac
-fi
+  echo "Tempel PUBLIC key laptop Anda (SATU baris, diawali ssh-ed25519), lalu Enter."
+  echo "Di Windows:  type %USERPROFILE%\\.ssh\\id_ed25519.pub   (PowerShell: type \$env:USERPROFILE\\.ssh\\id_ed25519.pub)"
+  echo "Kosongkan lalu Enter untuk melewati (tahap --kunci-ssh tidak bisa jalan tanpa kunci ini)."
+  read -r pub || pub=""
+  pub="$(printf '%s' "$pub" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  if [ -z "$pub" ]; then
+    warn "Dilewati: belum ada kunci SSH laptop untuk $DEPLOY_USER."
+    break
+  elif valid_key "$pub"; then
+    printf '%s\n' "$pub" >> "$KEYS"
+    echo "Kunci ditambahkan."
+  else
+    warn "Kunci tidak utuh (terpotong atau terbelah jadi beberapa baris saat disalin). Coba lagi."
+    warn "Jika terus gagal: lewati (Enter), lalu ikuti cara 'Menambah kunci laptop' di docs/VPS-PRODUCTION.md."
+  fi
+done
 chown "$DEPLOY_USER:$DEPLOY_USER" "$KEYS"
 chmod 600 "$KEYS"
 
@@ -189,7 +217,8 @@ cat <<MSG
 ==================================================================
 Tahap 1 selesai.
 Langkah berikutnya (JANGAN tutup jendela root ini dulu):
-  1. Buka jendela terminal BARU di laptop dan login:   ssh $DEPLOY_USER@IP_VPS
+  1. Buka jendela terminal BARU di laptop dan login (tes kunci, tanpa password):
+        ssh -o PasswordAuthentication=no $DEPLOY_USER@IP_VPS
   2. Di sana tes sudo:   sudo -v
   3. Jika berhasil, kembali ke jendela root ini dan jalankan:
         bash bootstrap-vps.sh --kunci-ssh

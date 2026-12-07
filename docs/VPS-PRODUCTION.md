@@ -63,9 +63,14 @@ Skrip ini (sekitar 3 sampai 5 menit) akan:
 **Jangan tutup jendela root.** Buka jendela terminal **baru** di laptop:
 
 ```bash
-ssh deploy@IP_VPS
+ssh -o PasswordAuthentication=no deploy@IP_VPS
 sudo -v          # masukkan password user deploy dari Langkah 2
 ```
+
+`-o PasswordAuthentication=no` memastikan yang dites benar-benar **kunci SSH**. Tanpa itu, jika kunci
+laptop belum terpasang, SSH diam-diam meminta password user deploy, login tetap berhasil, dan Anda
+baru terkunci di luar setelah `--kunci-ssh`. Jika muncul `Permission denied (publickey)`, ikuti
+[Menambah kunci laptop](#menambah-kunci-laptop-atau-pemulihan-permission-denied-publickey) dulu.
 
 Jika keduanya berhasil, kembali ke **jendela root** dan jalankan:
 
@@ -77,8 +82,7 @@ Ketik `ya`. Sekarang login root dan login dengan password lewat SSH dimatikan. T
 jendela baru: `ssh deploy@IP_VPS`. Jika berhasil, jendela root boleh ditutup. Mulai sekarang selalu
 login sebagai `deploy`.
 
-> Jika terkunci: buka konsol web dari penyedia VPS, login root, hapus
-> `/etc/ssh/sshd_config.d/00-ai-trading.conf`, lalu `systemctl restart ssh`.
+> Jika terkunci: lihat [Menambah kunci laptop](#menambah-kunci-laptop-atau-pemulihan-permission-denied-publickey).
 
 ## Langkah 4. Isi file `.env` (password akun hanya di sini)
 
@@ -188,6 +192,44 @@ Rollback ke versi lama: `APP_IMAGE=ghcr.io/mhammdalwii/ai-trading:<sha-commit> b
 
 Jika kernel diperbarui, VPS kadang minta restart (`cat /var/run/reboot-required`). Restart di luar
 jam trading dengan `sudo reboot`; semua container otomatis jalan lagi.
+
+## Menambah kunci laptop (atau pemulihan "Permission denied (publickey)")
+
+Dipakai jika kunci laptop gagal ditempel di Langkah 2 (misalnya terbelah jadi dua baris saat disalin
+dari Command Prompt), saat ganti laptop, atau jika `ssh deploy@IP_VPS` menjawab
+`Permission denied (publickey)`.
+
+**1. Konsol web penyedia VPS** (misalnya Hostinger: hPanel > VPS > Kelola > **Browser terminal**).
+Login sebagai `root` dengan password root (bisa direset dari panel penyedia). Konsol ini tidak
+terpengaruh oleh pengaturan SSH.
+
+```bash
+# cek kunci yang terpasang: kolom kedua harus 68 untuk ssh-ed25519 utuh
+awk '{print $1, length($2), $NF}' /home/deploy/.ssh/authorized_keys
+fail2ban-client unban --all            # lepas blokir IP Anda jika sudah banyak gagal
+# sementara izinkan login password untuk user deploy
+sed -i 's/^PasswordAuthentication no/PasswordAuthentication yes/' /etc/ssh/sshd_config.d/00-ai-trading.conf
+systemctl restart ssh
+```
+
+**2. Laptop** (Command Prompt). Kunci dikirim langsung lewat SSH, tanpa salin-tempel:
+
+```bat
+type %USERPROFILE%\.ssh\id_ed25519.pub | ssh deploy@IP_VPS "cat >> ~/.ssh/authorized_keys"
+```
+
+Masukkan password user deploy. Lalu tes kunci (harus masuk **tanpa** ditanya password):
+
+```bat
+ssh -o PasswordAuthentication=no deploy@IP_VPS
+```
+
+**3. Konsol web lagi**, setelah tes berhasil, matikan lagi login password:
+
+```bash
+sed -i 's/^PasswordAuthentication yes/PasswordAuthentication no/' /etc/ssh/sshd_config.d/00-ai-trading.conf
+systemctl restart ssh
+```
 
 ## Opsional: buka dari HP tanpa SSH tunnel
 
