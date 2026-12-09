@@ -23,7 +23,9 @@ services:
 
   mt5:
     profiles: [mt5]
-    image: gmag11/metatrader5_vnc:2.3
+    # gmag11/metatrader5_vnc:2.3 + Wine 11 (docker/mt5/Dockerfile), dibangun oleh GitHub Actions
+    image: ${MT5_IMAGE:-ghcr.io/mhammdalwii/ai-trading-mt5:latest}
+    build: docker/mt5
     container_name: ai-trading-mt5
     restart: unless-stopped
     environment:

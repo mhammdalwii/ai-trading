@@ -6,6 +6,8 @@ set -euo pipefail
 
 : "${APP_IMAGE:?APP_IMAGE belum diisi}"
 export APP_IMAGE
+# Image MT5 (Wine 11). Kosong = tag latest di GHCR.
+if [ -n "${MT5_IMAGE:-}" ]; then export MT5_IMAGE; fi
 
 if [ ! -f .env ]; then
   echo "File .env belum ada di $(pwd). Salin dari .env.example lalu isi (lihat docs/DEPLOY.md)." >&2
@@ -28,9 +30,10 @@ if [ -n "$token" ]; then
   printf '%s\n' "$token" | docker login ghcr.io -u "${GHCR_USER:-github}" --password-stdin >/dev/null
 fi
 
-echo "Menarik image $APP_IMAGE"
+echo "Menarik image $APP_IMAGE ${MT5_IMAGE:-}"
 pull_status=0
-docker compose pull --quiet app || pull_status=$?
+# Semua service aktif (app, dan mt5 jika COMPOSE_PROFILES=mt5)
+docker compose pull --quiet || pull_status=$?
 if [ -n "$token" ]; then
   docker logout ghcr.io >/dev/null || true
 fi
