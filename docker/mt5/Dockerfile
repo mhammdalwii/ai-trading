@@ -15,10 +15,13 @@ RUN set -eux; \
     dpkg --add-architecture i386; \
     apt-get update; \
     apt-get purge -y winehq-stable wine-stable wine-stable-amd64 wine-stable-i386:i386; \
+    # Repo i386 WineHQ kadang tertinggal satu versi dari amd64 (mis. 11.11 amd64, 11.10 i386).
+    # Pakai versi terbaru yang tersedia untuk i386, dan pasang semua paket dengan versi itu.
+    WINE_VER="$(apt-cache policy "wine-${WINE_BRANCH}-i386:i386" | awk '/Candidate:/ {print $2}')"; \
+    echo "Memasang Wine ${WINE_BRANCH} ${WINE_VER}"; \
     apt-get install -y --install-recommends \
-        "winehq-${WINE_BRANCH}" "wine-${WINE_BRANCH}" "wine-${WINE_BRANCH}-amd64" "wine-${WINE_BRANCH}-i386:i386" \
-    || { apt-cache policy "wine-${WINE_BRANCH}" "wine-${WINE_BRANCH}-amd64" "wine-${WINE_BRANCH}-i386:i386"; \
-         apt-get install -s -o Debug::pkgProblemResolver=yes "wine-${WINE_BRANCH}-i386:i386" 2>&1 | tail -40; exit 1; }; \
+        "winehq-${WINE_BRANCH}=${WINE_VER}" "wine-${WINE_BRANCH}=${WINE_VER}" \
+        "wine-${WINE_BRANCH}-amd64=${WINE_VER}" "wine-${WINE_BRANCH}-i386:i386=${WINE_VER}"; \
     wine --version; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/* /etc/apt/keyrings/winehq-archive.key
