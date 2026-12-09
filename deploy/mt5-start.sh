@@ -49,13 +49,24 @@ else
   log "[3/6] Python Windows sudah ada."
 fi
 
-# rpyc versi 6 harus sama dengan versi di container app (backend/requirements.txt: rpyc>=6,<7)
-if wine python -c "import MetaTrader5, rpyc, sys; sys.exit(0 if rpyc.__version__.startswith('6.') else 1)" >/dev/null 2>&1; then
+# rpyc versi 6 harus sama dengan versi di container app (backend/requirements.txt: rpyc>=6,<7).
+# numpy<2: library MetaTrader5 5.0.36 dikompilasi untuk numpy 1.x; dengan numpy 2 muncul
+# "ImportError: numpy.core.multiarray failed to import".
+wine_libs_ok() {
+  wine python -c "import MetaTrader5, rpyc, sys; sys.exit(0 if rpyc.__version__.startswith('6.') else 1)" >/dev/null 2>&1
+}
+if wine_libs_ok; then
   log "[4/6] Library MetaTrader5 + rpyc 6 sudah ada."
 else
-  log "[4/6] Memasang library MetaTrader5 + rpyc 6 di Python Windows..."
+  log "[4/6] Memasang library MetaTrader5 + numpy 1.x + rpyc 6 di Python Windows..."
   wine python -m pip install --no-cache-dir --upgrade pip
-  wine python -m pip install --no-cache-dir "MetaTrader5==$mt5_lib_version" "rpyc>=6,<7"
+  wine python -m pip install --no-cache-dir "MetaTrader5==$mt5_lib_version" "numpy<2" "rpyc>=6,<7"
+  if wine_libs_ok; then
+    log "[4/6] Library terpasang dan bisa dimuat."
+  else
+    log "[4/6] GAGAL: library MetaTrader5 belum bisa dimuat. Detail:"
+    wine python -c "import MetaTrader5" 2>&1 | tail -3
+  fi
 fi
 
 # MT5 tetap menyala: dibuka ulang jika tertutup atau crash

@@ -115,7 +115,18 @@ class RemoteMT5:
                     "Pastikan container mt5 sudah jalan dan terminal MT5 sudah terbuka."
                 ) from exc
             conn._config["sync_request_timeout"] = self._timeout
-            conn.execute(_SERVER_HELPER)
+            try:
+                conn.execute(_SERVER_HELPER)
+            except Exception as exc:  # noqa: BLE001  (mis. "import MetaTrader5" gagal di Python Wine)
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                first_line = str(exc).strip().splitlines()[0] if str(exc).strip() else repr(exc)
+                raise BridgeError(
+                    f"Server MT5 di {self._host}:{self._port} jalan, tapi library MetaTrader5 di container mt5 "
+                    f"gagal dimuat ({first_line}). Cek: docker compose logs mt5 | grep mt5-start"
+                ) from exc
             self._conn = conn
         return self._conn
 
