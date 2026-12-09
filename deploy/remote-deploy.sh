@@ -39,6 +39,16 @@ fi
 # Container mt5 ikut jalan jika COMPOSE_PROFILES=mt5 di .env; data/login MT5 tetap di volume.
 docker compose up -d --remove-orphans
 
+# Skrip start mt5 berubah? Restart container mt5 agar versi baru dipakai (compose tidak mendeteksinya).
+if [ -f deploy/mt5-start.sh ] && docker ps --format '{{.Names}}' | grep -qx ai-trading-mt5; then
+  new_sum=$(sha256sum deploy/mt5-start.sh | cut -d' ' -f1)
+  if [ "$(cat .mt5-start.sha256 2>/dev/null || true)" != "$new_sum" ]; then
+    echo "deploy/mt5-start.sh berubah: restart container mt5 (login MT5 tetap tersimpan)"
+    docker compose restart mt5
+    printf '%s\n' "$new_sum" > .mt5-start.sha256
+  fi
+fi
+
 echo "Menunggu container app sehat..."
 for _ in $(seq 1 30); do
   status=$(docker inspect -f '{{.State.Health.Status}}' ai-trading-app 2>/dev/null || echo unknown)

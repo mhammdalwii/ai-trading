@@ -80,6 +80,27 @@ def test_bridge_unreachable_is_clear_error():
     assert not src.is_connected()
 
 
+def test_broken_mt5_library_on_server_is_clear_error(monkeypatch):
+    # Server RPyC hidup, tapi "import MetaTrader5" gagal di sisi server (mis. numpy tidak cocok).
+    # Harus jadi DataSourceError biasa supaya aplikasi tetap start dan mencoba lagi nanti.
+    import sys
+
+    monkeypatch.setitem(sys.modules, "MetaTrader5", None)  # import -> ImportError
+    server = ThreadedServer(rpyc.SlaveService, hostname="127.0.0.1", port=0)
+    threading.Thread(target=server.start, daemon=True).start()
+    for _ in range(50):
+        if server.active:
+            break
+        time.sleep(0.02)
+    try:
+        src = make(server.port)
+        with pytest.raises(DataSourceError, match="library MetaTrader5"):
+            src.connect()
+        assert not src.is_connected()
+    finally:
+        server.close()
+
+
 def test_reconnects_after_bridge_comes_up(fake_mt5, bridge_server, monkeypatch):  # noqa: F811
     src = make(bridge_server.port)
     real_connect = src._mt5._connect
