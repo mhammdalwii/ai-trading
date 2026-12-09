@@ -16,7 +16,9 @@ RUN set -eux; \
     apt-get update; \
     apt-get purge -y winehq-stable wine-stable wine-stable-amd64 wine-stable-i386:i386; \
     apt-get install -y --install-recommends \
-        "winehq-${WINE_BRANCH}" "wine-${WINE_BRANCH}" "wine-${WINE_BRANCH}-amd64" "wine-${WINE_BRANCH}-i386:i386"; \
+        "winehq-${WINE_BRANCH}" "wine-${WINE_BRANCH}" "wine-${WINE_BRANCH}-amd64" "wine-${WINE_BRANCH}-i386:i386" \
+    || { apt-cache policy "wine-${WINE_BRANCH}" "wine-${WINE_BRANCH}-amd64" "wine-${WINE_BRANCH}-i386:i386"; \
+         apt-get install -s -o Debug::pkgProblemResolver=yes "wine-${WINE_BRANCH}-i386:i386" 2>&1 | tail -40; exit 1; }; \
     wine --version; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/* /etc/apt/keyrings/winehq-archive.key
