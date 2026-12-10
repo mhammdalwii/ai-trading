@@ -4,6 +4,7 @@ Server RPyC classic dijalankan di proses yang sama dengan modul MetaTrader5 pals
 sehingga jalur lengkapnya teruji: MT5Source -> RemoteMT5 -> RPyC -> "MetaTrader5".
 """
 import threading
+from collections import namedtuple
 import time
 
 import numpy as np
@@ -71,6 +72,30 @@ def test_bridge_order_send_passes_plain_dict(fake_mt5, bridge_server):  # noqa: 
     req = m.sent[0]
     assert type(req) is dict and req["symbol"] == "EURUSD.m" and req["type_filling"] == m.ORDER_FILLING_IOC
     assert res["order"] == 55 and res["price"] == 1.05508
+
+
+def test_order_send_falls_back_to_named_arguments(fake_mt5, bridge_server):  # noqa: F811
+    # Library MetaTrader5 di Wine menolak dict posisional: (-2, "Unnamed arguments not allowed")
+    m = _trading_mt5(fake_mt5)
+    R = namedtuple("R", "retcode order deal volume price comment")
+    state = {"err": (1, "ok"), "calls": []}
+
+    def order_send(*args, **kwargs):
+        state["calls"].append("positional" if args else "named")
+        if args:
+            state["err"] = (-2, "Unnamed arguments not allowed")
+            return None
+        m.sent.append(kwargs)
+        return R(10009, 77, 88, kwargs["volume"], kwargs["price"], "Request executed")
+
+    m.order_send = order_send
+    m.last_error = lambda: state["err"]
+    src = make(bridge_server.port)
+    src.connect()
+    res = src.send_market_order("EURUSD", "SELL", 0.01, 1.06, 1.04, "AI SELL 65%")
+    assert state["calls"] == ["positional", "named"]
+    assert m.sent[0]["symbol"] == "EURUSD.m" and m.sent[0]["type"] == m.ORDER_TYPE_SELL
+    assert res["order"] == 77
 
 
 def test_bridge_unreachable_is_clear_error():
