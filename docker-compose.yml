@@ -13,6 +13,9 @@ services:
     environment:
       # Log order disimpan di volume agar tidak hilang saat container diganti
       ORDER_LOG_PATH: /app/backend/data/orders.jsonl
+      # Percayai X-Forwarded-For/Proto dari Caddy (profil https) agar IP asli dipakai untuk batas
+      # percobaan login. Aman karena port app hanya terbuka di 127.0.0.1 dan jaringan internal Docker.
+      FORWARDED_ALLOW_IPS: "*"
     volumes:
       - app_data:/app/backend/data
     ports:
@@ -45,9 +48,30 @@ services:
     networks: [internal]
     shm_size: "1gb"
 
+  caddy:
+    # Aktif jika COMPOSE_PROFILES berisi "https" dan DOMAIN diisi di .env (bash deploy/setup-env.sh)
+    profiles: [https]
+    image: caddy:2
+    container_name: ai-trading-caddy
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data      # sertifikat HTTPS
+      - caddy_config:/config
+    depends_on: [app]
+    networks: [internal]
+
 networks:
   internal: {}
 
 volumes:
   app_data: {}
   mt5_config: {}
+  caddy_data: {}
+  caddy_config: {}

@@ -207,7 +207,7 @@ chmod 600 "$KEYS"
 
 info "Menyiapkan folder $HOME_DIR/ai-trading"
 install -d -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$HOME_DIR/ai-trading" "$HOME_DIR/ai-trading/deploy"
-for f in docker-compose.yml .env.example deploy/remote-deploy.sh deploy/mt5-start.sh deploy/setup-env.sh deploy/make-deploy-key.sh; do
+for f in docker-compose.yml .env.example deploy/remote-deploy.sh deploy/mt5-start.sh deploy/setup-env.sh deploy/Caddyfile deploy/make-deploy-key.sh; do
   curl -fsSL "$RAW/$f" -o "$HOME_DIR/ai-trading/$f" || warn "Gagal mengunduh $f"
 done
 chown -R "$DEPLOY_USER:$DEPLOY_USER" "$HOME_DIR/ai-trading"

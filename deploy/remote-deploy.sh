@@ -42,15 +42,20 @@ fi
 # Container mt5 ikut jalan jika COMPOSE_PROFILES=mt5 di .env; data/login MT5 tetap di volume.
 docker compose up -d --remove-orphans
 
-# Skrip start mt5 berubah? Restart container mt5 agar versi baru dipakai (compose tidak mendeteksinya).
-if [ -f deploy/mt5-start.sh ] && docker ps --format '{{.Names}}' | grep -qx ai-trading-mt5; then
-  new_sum=$(sha256sum deploy/mt5-start.sh | cut -d' ' -f1)
-  if [ "$(cat .mt5-start.sha256 2>/dev/null || true)" != "$new_sum" ]; then
-    echo "deploy/mt5-start.sh berubah: restart container mt5 (login MT5 tetap tersimpan)"
-    docker compose restart mt5
-    printf '%s\n' "$new_sum" > .mt5-start.sha256
+# File yang dipasang lewat bind mount berubah? Restart container-nya (compose tidak mendeteksinya).
+restart_if_changed() {  # restart_if_changed FILE CONTAINER SERVICE
+  [ -f "$1" ] && docker ps --format '{{.Names}}' | grep -qx "$2" || return 0
+  local marker=".$(basename "$1").sha256" new_sum
+  new_sum=$(sha256sum "$1" | cut -d' ' -f1)
+  if [ "$(cat "$marker" 2>/dev/null || true)" != "$new_sum" ]; then
+    echo "$1 berubah: restart container $3"
+    docker compose restart "$3"
+    printf '%s\n' "$new_sum" > "$marker"
   fi
-fi
+}
+[ -f .mt5-start.sha256 ] && [ ! -f .mt5-start.sh.sha256 ] && mv .mt5-start.sha256 .mt5-start.sh.sha256
+restart_if_changed deploy/mt5-start.sh ai-trading-mt5 mt5
+restart_if_changed deploy/Caddyfile ai-trading-caddy caddy
 
 echo "Menunggu container app sehat..."
 for _ in $(seq 1 30); do

@@ -77,6 +77,12 @@ else
 fi
 
 echo
+echo "=== Domain + HTTPS (opsional) ==="
+echo "Isi domain yang DNS-nya sudah mengarah ke IP VPS ini (contoh: trading.domainanda.com)."
+echo "Ketik - (tanda minus) untuk mematikan domain dan kembali ke SSH tunnel saja."
+ask DOMAIN "Domain dashboard"
+
+echo
 echo "=== Claude AI (opsional, untuk panel Penjelasan AI) ==="
 ask ANTHROPIC_API_KEY "ANTHROPIC_API_KEY (tidak terlihat, Enter = lewati)" rahasia
 
@@ -100,9 +106,19 @@ updates = {
     "DATA_SOURCE": "mt5",
     "MT5_BRIDGE_HOST": "mt5",
     "MT5_BRIDGE_PORT": "8001",
-    "COMPOSE_PROFILES": "mt5",
     "APP_BIND": "127.0.0.1",
 }
+# Domain: "-" = matikan. Dengan domain, Caddy (profil https) membuka dashboard lewat HTTPS.
+domain = os.environ.get("NEW_DOMAIN", current("DOMAIN")).strip().lower()
+domain = re.sub(r"^https?://", "", domain).strip("/")
+if domain in ("-", ""):
+    domain = ""
+elif not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+", domain):
+    print(f"Domain '{domain}' tidak valid, diabaikan. Contoh yang benar: trading.domainanda.com")
+    domain = current("DOMAIN")
+updates["DOMAIN"] = domain
+updates["COMPOSE_PROFILES"] = "mt5,https" if domain else "mt5"
+updates["SESSION_COOKIE_SECURE"] = "true" if domain else "false"
 for key in ("MT5_LOGIN", "MT5_SERVER", "MT5_PASSWORD", "VNC_USER", "VNC_PASSWORD",
             "DASHBOARD_USERNAME", "ANTHROPIC_API_KEY"):
     val = os.environ.get("NEW_" + key)
@@ -147,6 +163,8 @@ missing = [k for k in ("MT5_LOGIN", "MT5_PASSWORD", "MT5_SERVER", "VNC_PASSWORD"
            if not (updates.get(k) or current(k))]
 print()
 print(".env tersimpan (hanya bisa dibaca user ini).")
+if domain:
+    print(f"Dashboard akan bisa dibuka di https://{domain} (sertifikat HTTPS dibuat otomatis, 1-2 menit).")
 if missing:
     print("Masih kosong:", ", ".join(missing), "- jalankan skrip ini lagi untuk mengisinya.")
 PY
