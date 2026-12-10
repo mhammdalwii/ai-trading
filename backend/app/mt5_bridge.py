@@ -49,6 +49,15 @@ def _ai_call(name, args, kwargs):
         local_args.append(dict(a.items()) if hasattr(a, "items") else a)
     local_kwargs = dict(kwargs.items())
     fn = getattr(_ai_mt5, name)
+    if name in ("order_send", "order_check") and len(local_args) == 1 and not local_kwargs:
+        # Sebagian versi library menolak dict posisional ("Unnamed arguments not allowed", -2).
+        # Kode -2 = parameter ditolak sebelum dikirim ke server broker, jadi aman diulang dengan
+        # argumen bernama (order belum pernah terkirim).
+        req = local_args[0]
+        res = fn(req)
+        if res is None and isinstance(req, dict) and _ai_mt5.last_error()[0] == -2:
+            res = fn(**req)
+        return _ai_plain(res)
     return _ai_plain(fn(*local_args, **local_kwargs))
 '''
 
