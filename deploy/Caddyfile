@@ -1,0 +1,14 @@
+# Reverse proxy HTTPS untuk dashboard (profil compose "https"). Sertifikat Let's Encrypt otomatis.
+# DOMAIN diisi di .env (lihat docs/VPS-PRODUCTION.md bagian "Pakai domain + HTTPS").
+# Hanya dashboard (app:8000) yang dibuka. Layar MT5 (port 3000) TIDAK dibuka ke internet: tetap lewat SSH tunnel.
+{$DOMAIN} {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+	reverse_proxy app:8000
+}

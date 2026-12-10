@@ -235,6 +235,50 @@ sed -i 's/^PasswordAuthentication yes/PasswordAuthentication no/' /etc/ssh/sshd_
 systemctl restart ssh
 ```
 
+## Pakai domain + HTTPS (tanpa SSH tunnel)
+
+Dengan domain, dashboard bisa dibuka dari laptop atau HP di `https://domain-anda` tanpa SSH tunnel.
+Sertifikat HTTPS dibuat dan diperpanjang otomatis oleh Caddy (Let's Encrypt). Login dashboard tetap
+wajib, dan setelah 5 kali salah password dari satu IP, IP itu dikunci 15 menit.
+**Layar MT5 (port 3000) tetap tidak dibuka ke internet**: untuk membukanya, tetap pakai tunnel
+`ssh -N -L 3000:localhost:3000 deploy@IP_VPS`.
+
+1. **Di panel penyedia domain** (tempat membeli domain), buka pengaturan DNS dan buat record:
+
+   | Type | Name / Host | Value / Points to | TTL |
+   |---|---|---|---|
+   | `A` | `@` (domain utama) atau `trading` (subdomain) | `IP_VPS` | default |
+
+   Hapus record `A`/`AAAA` lain dengan nama yang sama jika ada. Tunggu 5 sampai 30 menit, lalu cek dari
+   **Laptop**: `nslookup domain-anda` harus menampilkan `IP_VPS`.
+
+2. **VPS (deploy)**: buka port HTTP/HTTPS di firewall.
+
+   ```bash
+   sudo ufw allow 80/tcp && sudo ufw allow 443
+   ```
+
+3. **VPS (deploy)**: isi domain di `.env`.
+
+   ```bash
+   cd ~/ai-trading && bash deploy/setup-env.sh
+   ```
+
+   Tekan Enter di semua pertanyaan, kecuali **Domain dashboard**: isi `domain-anda` (tanpa `https://`).
+   Skrip mengisi `DOMAIN`, `COMPOSE_PROFILES=mt5,https`, `SESSION_COOKIE_SECURE=true`, lalu menyalakan Caddy.
+
+4. Tunggu 1 sampai 2 menit, lalu buka **https://domain-anda** di browser. Jika belum bisa:
+
+   ```bash
+   docker compose logs --tail 30 caddy
+   ```
+
+   Pesan seperti `no such host` / `NXDOMAIN` / `timeout during connect` berarti DNS belum mengarah ke
+   VPS atau port 80/443 tertutup. Setelah DNS benar: `docker compose restart caddy`.
+
+Mematikan domain: jalankan `bash deploy/setup-env.sh` dan isi `-` di pertanyaan domain, lalu
+`docker compose stop caddy`.
+
 ## Opsional: buka dari HP tanpa SSH tunnel
 
 SSH tunnel paling aman dan tidak butuh domain. Jika ingin membuka dari HP, ada dua pilihan, dan
@@ -242,5 +286,4 @@ keduanya butuh langkah tambahan (minta bantuan sebelum mengubah `APP_BIND`, kare
 aturan `ufw`):
 
 - **Tailscale** (VPN pribadi, gratis untuk satu orang): dashboard hanya bisa dibuka dari perangkat Anda.
-- **Domain + HTTPS** (reverse proxy Caddy): bisa dibuka dari mana saja dengan login dashboard. Perlu
-  domain dan `SESSION_COOKIE_SECURE=true`.
+- **Domain + HTTPS** (reverse proxy Caddy): lihat bagian [Pakai domain + HTTPS](#pakai-domain--https-tanpa-ssh-tunnel) di atas.
