@@ -62,6 +62,35 @@ def test_all_ticks(client):
     assert len(client.get("/api/ticks").json()) == 7
 
 
+def test_ticks_skip_symbol_missing_at_broker(client, monkeypatch):
+    # Akun demo MetaQuotes tidak punya ETHUSD: pair lain harus tetap dapat harga (bukan 502 semua)
+    from app.data_sources import DataSourceError
+
+    source = client.app.state.source
+    real = source.get_tick
+
+    def get_tick(symbol):
+        if symbol == "ETHUSD":
+            raise DataSourceError("Tidak ada harga untuk ETHUSD")
+        return real(symbol)
+
+    monkeypatch.setattr(source, "get_tick", get_tick)
+    r = client.get("/api/ticks")
+    assert r.status_code == 200
+    symbols = {t["symbol"] for t in r.json()}
+    assert "ETHUSD" not in symbols and len(symbols) == 6
+
+
+def test_ticks_all_missing_is_502(client, monkeypatch):
+    from app.data_sources import DataSourceError
+
+    def get_tick(symbol):
+        raise DataSourceError("putus")
+
+    monkeypatch.setattr(client.app.state.source, "get_tick", get_tick)
+    assert client.get("/api/ticks").status_code == 502
+
+
 def test_mtf(client):
     body = client.get("/api/mtf/BTCUSD", params={"count": 100}).json()
     assert set(body["timeframes"]) == {"H4", "H1", "M15"}
