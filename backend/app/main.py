@@ -268,12 +268,20 @@ def tick(symbol: str, source: DataSource = Depends(get_source)):
 
 @app.get("/api/ticks", response_model=list[Tick])
 def ticks(source: DataSource = Depends(get_source)):
-    """Harga terkini untuk ke-7 pair."""
+    """Harga terkini untuk ke-7 pair. Pair yang tidak tersedia di broker (mis. ETHUSD di akun demo
+    MetaQuotes) dilewati, supaya harga pair lain tetap tampil."""
     _require_connected(source)
-    try:
-        return [source.get_tick(s) for s in SYMBOLS]
-    except DataSourceError as exc:
-        raise HTTPException(502, str(exc)) from exc
+    rows, errors = [], []
+    for s in SYMBOLS:
+        try:
+            rows.append(source.get_tick(s))
+        except DataSourceError as exc:
+            errors.append(f"{s}: {exc}")
+    if errors:
+        log.warning("Harga tidak tersedia: %s", "; ".join(errors))
+    if not rows and errors:
+        raise HTTPException(502, "; ".join(errors))
+    return rows
 
 
 @app.get("/api/candles/{symbol}", response_model=CandleSet)
