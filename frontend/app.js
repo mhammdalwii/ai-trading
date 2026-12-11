@@ -1,7 +1,7 @@
 "use strict";
 
 const state = {
-  symbols: [], selected: null, tf: "M15", summary: {}, analysis: null, ticks: {},
+  symbols: [], selected: null, tf: "M15", summary: {}, analysis: null, ticks: {}, unavailable: new Set(),
   config: null, token: localStorage.getItem("dashboardToken") || "",
 };
 const $ = (id) => document.getElementById(id);
@@ -51,8 +51,11 @@ function ema(values, period) {
   return out;
 }
 
+// Pair yang tidak ada di broker (mis. ETHUSD/BTCUSD di akun demo MetaQuotes): jangan diminta ke server
+const isUnavailable = (sym) => state.unavailable.has(sym);
+
 async function loadChart() {
-  if (!chart || !state.selected) return;
+  if (!chart || !state.selected || isUnavailable(state.selected)) return;
   const sym = state.selected;
   const data = await api(`/api/candles/${sym}?timeframe=${state.tf}&count=500`);
   const c = data.candles.map((x) => ({ time: Math.floor(new Date(x.time).getTime() / 1000), open: x.open, high: x.high, low: x.low, close: x.close }));
@@ -81,6 +84,12 @@ function renderPairs() {
   $("pairs").innerHTML = state.symbols.map((sym) => {
     const s = state.summary[sym] || {}; const t = state.ticks[sym];
     const conf = s.confidence ?? 0;
+    if (isUnavailable(sym)) {
+      return `<button class="pair na ${sym === state.selected ? "active" : ""}" data-sym="${sym}" title="Simbol ini tidak tersedia di akun broker Anda">
+      <div class="top"><span class="sym">${sym}</span><span class="badge">N/A</span></div>
+      <div class="top"><span class="muted small">Tidak tersedia di broker</span></div>
+    </button>`;
+    }
     return `<button class="pair ${sym === state.selected ? "active" : ""}" data-sym="${sym}">
       <div class="top"><span class="sym">${sym}</span><span class="badge ${esc(s.signal)}">${SIGNAL_LABEL[s.signal] || "…"}</span></div>
       <div class="top"><span class="px mono">${t ? fmt(sym, t.bid) : "-"}</span><span class="muted small">${s.confidence != null ? conf.toFixed(0) + "%" : ""}</span></div>
@@ -98,12 +107,21 @@ async function selectSymbol(sym) {
   localStorage.setItem("selectedSymbol", sym);
   renderPairs(); renderAnalysis();
   $("symTitle").textContent = sym;
+  if (isUnavailable(sym)) { showUnavailable(sym); return; }
   await Promise.all([loadAnalysis(), loadChart().catch(showError)]);
 }
 
 // ---------------------------------------------------------------- analysis panel
+function showUnavailable(sym) {
+  if (candleSeries) { candleSeries.setData([]); ema50Series.setData([]); ema200Series.setData([]); }
+  $("symPrice").textContent = "";
+  $("sigBadge").className = "badge"; $("sigBadge").textContent = "Tidak tersedia";
+  $("warnings").innerHTML = `<li>${esc(sym)} tidak tersedia di akun broker Anda, jadi tidak ada harga, chart, maupun sinyal. Pilih pair lain.</li>`;
+}
+
 async function loadAnalysis() {
   const sym = state.selected;
+  if (!sym || isUnavailable(sym)) return;
   try {
     const a = await api(`/api/analysis/${sym}`);
     if (sym !== state.selected) return;
@@ -313,6 +331,11 @@ async function loadTicks() {
   try {
     const rows = await api("/api/ticks");
     rows.forEach((t) => (state.ticks[t.symbol] = t));
+    // /api/ticks hanya mengembalikan pair yang ada di broker; sisanya ditandai tidak tersedia
+    const got = new Set(rows.map((t) => t.symbol));
+    const wasNA = isUnavailable(state.selected);
+    state.unavailable = new Set(rows.length ? state.symbols.filter((s) => !got.has(s)) : []);
+    if (state.selected && wasNA && !isUnavailable(state.selected)) selectSymbol(state.selected);
     const t = state.ticks[state.selected];
     if (t) $("symPrice").textContent = `Bid ${fmt(t.symbol, t.bid)} · Ask ${fmt(t.symbol, t.ask)} · Spread ${t.spread_points}`;
     renderPairs();
@@ -348,7 +371,8 @@ async function boot() {
   $("lot").value = state.config.default_lot; $("lot").max = state.config.max_lot;
   const saved = localStorage.getItem("selectedSymbol");
   await Promise.all([loadHealth(), loadTicks()]);
-  await selectSymbol(state.symbols.includes(saved) ? saved : state.symbols[0]);
+  const available = state.symbols.filter((s) => !isUnavailable(s));
+  await selectSymbol(available.includes(saved) ? saved : (available[0] || state.symbols[0]));
   loadSummary(); loadPositions(); loadNews(); loadOrderLog(); loadAuto();
   setInterval(() => { loadAuto(); loadOrderLog(); }, 10000);
   setInterval(loadTicks, 3000);

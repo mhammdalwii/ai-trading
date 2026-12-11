@@ -28,6 +28,7 @@ h1 { margin: 0; font-size: 22px; } h2 { margin: 0 0 8px; font-size: 14px; color:
 .pair { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; cursor: pointer; text-align: left; color: inherit; font: inherit; }
 .pair:hover { border-color: #3a4252; }
 .pair.active { border-color: var(--accent); }
+.pair.na { opacity: 0.45; }
 .pair .top { display: flex; justify-content: space-between; align-items: center; }
 .pair .sym { font-weight: 700; }
 .pair .px { font-size: 13px; }
